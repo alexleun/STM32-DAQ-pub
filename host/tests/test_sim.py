@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import socket
+import time
+
+import pytest
+
+from stm32daq import protocol as p
+from stm32daq.sim import Simulator
+
+
+@pytest.fixture()
+def sim():
+    simulator = Simulator(control_port=0).start()
+    try:
+        yield simulator
+    finally:
+        simulator.stop()
+
+
+@pytest.fixture()
+def data_socket():
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", p.DATA_PORT))
+    sock.settimeout(2.0)
+    try:
+        yield sock
+    finally:
+        sock.close()
+
+
+def command(sock: socket.socket, sim: Simulator, text: str, timeout: float = 2.0) -> str:
+    sock.sendto(p.encode_command(text), ("127.0.0.1", sim.control_port))
+    sock.settimeout(timeout)
+    data, _ = sock.recvfrom(4096)
+    return data.decode("ascii", errors="replace").strip()
+
+
+def receive_packet(sock: socket.socket, timeout: float = 2.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        sock.settimeout(max(0.01, deadline - time.monotonic()))
+        try:
+            data, _ = sock.recvfrom(4096)
+        except socket.timeout:
+            break
+        if data.startswith(p.MAGIC):
+            return p.decode_packet(data)
+    return None
+
+
+def test_hello_lists_seventeen_channels(sim: Simulator) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as control:
+        control.bind(("127.0.0.1", 0))
+        info = p.parse_hello(command(control, sim, "HELLO"))
+
+    assert info.proto == 4
+    assert info.channels == 17
+    assert info.frames == 40
+    assert info.rate_hz == 10000
+    assert info.names == p.LAYOUTS[4]
+
+
+def test_stream_start_stop(sim: Simulator, data_socket: socket.socket) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as control:
+        control.bind(("127.0.0.1", 0))
+        assert command(control, sim, "START").startswith("OK START")
+
+        header, _ = receive_packet(data_socket)
+        assert header is not None
+        assert header.channels == 17 and header.frames == 40
+        assert header.sample_rate_hz == 10000
+
+        assert command(control, sim, "STOP") == "OK STOP"
+
+    time.sleep(0.05)
+    drained = 0
+    while receive_packet(data_socket, timeout=0.3) is not None:
+        drained += 1
+    assert drained <= 8  # a catch-up burst may still be in flight after STOP
+
+
+def test_rate_change_applies_to_packets(sim: Simulator, data_socket: socket.socket) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as control:
+        control.bind(("127.0.0.1", 0))
+        assert command(control, sim, "RATE 5000") == "OK RATE 5000"
+        assert command(control, sim, "START").startswith("OK START")
+
+        header, _ = receive_packet(data_socket)
+        assert header is not None
+        assert header.sample_rate_hz == 5000
+
+        assert command(control, sim, "RATE 10000") == "ERR RATE BUSY"
+        assert command(control, sim, "STOP") == "OK STOP"
+
+
+def test_unknown_command(sim: Simulator) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as control:
+        control.bind(("127.0.0.1", 0))
+        assert command(control, sim, "WAT") == "ERR UNKNOWN"

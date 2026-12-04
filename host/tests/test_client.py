@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from stm32daq import protocol as p
+from stm32daq.client import DaqClient, DaqError, SampleBlock
+from stm32daq.sim import Simulator
+
+
+@pytest.fixture()
+def sim():
+    simulator = Simulator(control_port=0).start()
+    try:
+        yield simulator
+    finally:
+        simulator.stop()
+
+
+def wait_for_blocks(client: DaqClient, count: int = 3, timeout: float = 3.0) -> list[SampleBlock]:
+    blocks: list[SampleBlock] = []
+    client.subscribe(blocks.append)
+    deadline = time.monotonic() + timeout
+    try:
+        while len(blocks) < count and time.monotonic() < deadline:
+            time.sleep(0.01)
+    finally:
+        client.unsubscribe(blocks.append)
+    return blocks
+
+
+def test_connect_reports_the_device(sim: Simulator) -> None:
+    client = DaqClient("127.0.0.1", control_port=sim.control_port, bind_address="127.0.0.1")
+    try:
+        info = client.connect()
+        assert info.channels == 17
+        assert info.frames == 40
+        assert info.names == p.LAYOUTS[4]
+        assert client.device is info
+    finally:
+        client.close()
+
+
+def test_start_stop_streams_blocks(sim: Simulator) -> None:
+    client = DaqClient("127.0.0.1", control_port=sim.control_port, bind_address="127.0.0.1")
+    try:
+        client.connect()
+        assert client.start().startswith("OK START")
+
+        blocks = wait_for_blocks(client, 3)
+        assert len(blocks) >= 3
+        assert blocks[0].channels == 17
+        assert blocks[0].frames == 40
+        assert blocks[0].sample_rate_hz == 10000
+
+        stats = client.snapshot()
+        assert stats.packets >= 3
+        assert stats.invalid == 0
+        assert stats.rate_hz == 10000
+        assert stats.connected
+
+        assert client.stop() == "OK STOP"
+    finally:
+        client.close()
+
+
+def test_rate_change_and_refusal(sim: Simulator) -> None:
+    client = DaqClient("127.0.0.1", control_port=sim.control_port, bind_address="127.0.0.1")
+    try:
+        client.connect()
+        assert client.set_rate(5000) == "OK RATE 5000"
+        client.start()
+        blocks = wait_for_blocks(client, 2)
+        assert blocks and blocks[0].sample_rate_hz == 5000
+
+        with pytest.raises(DaqError, match="BUSY"):
+            client.set_rate(10000)
+        client.stop()
+    finally:
+        client.close()
+
+
+def test_status_fields(sim: Simulator) -> None:
+    client = DaqClient("127.0.0.1", control_port=sim.control_port, bind_address="127.0.0.1")
+    try:
+        client.connect()
+        fields = client.status()
+        assert fields["channels"] == "17"
+        assert fields["rate"] == "10000"
+        assert fields["link"] == "up"
+    finally:
+        client.close()
+
+
+def test_unreachable_board_raises(sim: Simulator) -> None:
+    client = DaqClient("127.0.0.1", control_port=1, timeout=0.2)
+    try:
+        with pytest.raises(DaqError, match="no reply"):
+            client.connect()
+    finally:
+        client.close()
+
+
+def test_dropped_source_is_visible(sim: Simulator) -> None:
+    client = DaqClient("127.0.0.1", control_port=sim.control_port, bind_address="127.0.0.1", silent_timeout=0.3)
+    try:
+        client.connect()
+        client.start()
+        assert wait_for_blocks(client, 2)
+        sim.stop()
+        time.sleep(0.6)
+        stats = client.snapshot()
+        assert stats.silent_s >= 0.5
+        assert not stats.connected
+    finally:
+        client.close()

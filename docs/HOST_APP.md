@@ -1,0 +1,212 @@
+# Host application
+
+The host side of the STM32-DAQ: a desktop window for bench and site use, and a
+command-line interface for scripting and diagnostics. Both run on top of one
+core library, so a command behaves the same in the window and in a terminal.
+
+The application is under active development (beta). This document is extended as
+each capability lands.
+
+## Install
+
+Core only (no Qt, enough for the CLI and the tests):
+
+```bat
+python -m pip install -e host
+python -c "import stm32daq; print(stm32daq.__version__)"
+```
+
+Window build:
+
+```bat
+python -m pip install -e "host[gui]"
+```
+
+Tests:
+
+```bat
+python -m pytest host\tests
+```
+
+## Portable build
+
+```bat
+python host\packaging\build.py
+```
+
+Output is `dist\STM32-DAQ-0.1.0-win64\` plus a ZIP. The folder contains
+`STM32-DAQ.exe` (window), `daq.exe` (CLI), `README.txt` and `docs\`; it needs no
+Python installation on the target machine.
+
+The window is a one-folder build so it starts without unpacking to a temporary
+directory; the CLI is a single file because it is small and used occasionally.
+
+## Module map
+
+| Module | Responsibility |
+|---|---|
+| `stm32daq.protocol` | Packet header, CRC-16, frame decode, `HELLO` parse, command encoding |
+| `stm32daq.client` | UDP control socket, receive thread, counters, device table |
+| `stm32daq.session` | Capture state, wall-clock anchor, capture-relative time, markers |
+| `stm32daq.recorder` | Session files behind a sink interface: CSV, `meta.json`, `events.log` |
+| `stm32daq.interp` | Command interpreter shared by the console pane and the CLI |
+| `stm32daq.sim` | Loopback simulator that speaks the board protocol |
+| `stm32daq.netcheck` | Adapter diagnostics, `/24` scan, command generation |
+| `stm32daq.cli` | `daq` entry point |
+| `stm32daq.gui` | PySide6 window (imported only by `daq ui`) |
+
+## Test without hardware
+
+The simulator speaks the same protocol on loopback:
+
+```bat
+python -m stm32daq.sim --rate 5000 --duration 30
+```
+
+In a second terminal, point any command at it:
+
+```bat
+daq info --board 127.0.0.1
+```
+
+## CLI reference
+
+All commands accept `--board`, `--port` and `--data-port`.
+
+| Command | Purpose |
+|---|---|
+| `daq info` | identity, firmware, channel list, link and stream state |
+| `daq check --seconds N` | per-channel min/avg/max/std and ratiometric volts |
+| `daq monitor [--seconds N]` | live packet/frame counters every 2 s |
+| `daq capture --seconds N` | record a session; `--out`, `--run-name`, `--operator`, `--note` |
+| `daq rate --hz N` | set the trigger rate (10000/5000/2000/1000) |
+| `daq ui` | open the window |
+
+Examples:
+
+```bat
+daq info --board 192.168.1.51
+daq check --board 192.168.1.51 --seconds 3
+daq capture --board 192.168.1.51 --seconds 60 --out D:\runs --run-name pump-test
+daq rate --board 192.168.1.51 --hz 5000
+```
+
+Exit codes: `0` success, `1` board unreachable or data invalid, `2` the window
+was requested but the GUI dependencies are missing. `daq capture` takes the same
+single-owner lock as the window, so a running window and a capture cannot fight
+over UDP 5001.
+
+## Window
+
+![Host application](images/host-app.png)
+
+The window has four parts: the channel list, the trend, the numeric values and
+the console. The toolbar carries the board address, scan/connect, stream control,
+recording and markers.
+
+| Control | Behaviour |
+|---|---|
+| Board address | typed or filled by Scan; remembered between runs |
+| Scan | lists boards answering `HELLO` on the local /24, with firmware, channels and rate |
+| Connect | opens a session and reads the channel table from the board |
+| Demo | starts the loopback simulator and connects to it (no hardware) |
+| Start / Stop | starts or stops the sample stream |
+| Record | starts a session; the same button stops it and shows the elapsed time and projected size |
+| Marker | writes a free-text marker into `events.log` with its capture-relative time |
+| Pause | freezes the trend; acquisition and recording continue |
+
+The trend draws the last 5 s with per-pixel min/max downsampling, so short
+transients are not lost. The mouse wheel zooms, dragging pans, and the cursor
+line reports the nearest sample of the first visible channel. The Y axis is
+fixed at 0-4095 counts (12-bit full scale) so the display does not rescale on
+every frame; zoom it manually for a closer look. Clearing a channel in the list
+hides it from the trend and the numeric panel only; the stream and any recording
+are unchanged.
+
+The console at the bottom runs the same commands as the CLI (`help`, `status`,
+`info`, `rate`, `capture`, `mark`, `stop`), so anything you can type in a
+terminal also works in the window.
+
+Regenerate the screenshot above with the demo board:
+
+```bat
+python host\scripts\screenshot.py docs\images\host-app.png
+```
+
+## Recording
+
+`Record` asks for a run name, operator and note, then writes the session folder
+described above. The status bar shows `REC <elapsed> ~<projected MB>`; the
+projection assumes the current rate and channel count. Recording needs at least
+100 MB free, checked before the session is created.
+
+### CSV limits
+
+At 17 channels and 10 kSPS the CSV grows by about 1.1 MB/s, or 600,000 rows per
+minute:
+
+| Tool | Practical limit | Consequence |
+|---|---|---|
+| Excel | 1,048,576 rows | about 1.7 minutes at 10 kHz |
+| pandas / Python | memory bound | read in chunks or with `dtype=np.uint16` |
+| LLM context | far smaller | use `meta.json` plus a decimated summary |
+
+`meta.json` is the data dictionary: channel names, units, scale, firmware and
+the wall-clock anchor. Keep it with the CSV; without it the numbers lose their
+meaning. The full-rate CSV is the record, not the analysis file.
+
+## Network check
+
+`Scan` opens the network dialog: adapter list with IPv4 address and network,
+board scan, static-IP command, and the firewall rule for the running executable.
+
+On-site checklist:
+
+1. Connect the board directly with one Ethernet cable; no DHCP is present.
+2. Set the wired adapter to `192.168.1.106/24` (the dialog can generate and run
+   the `netsh` command with elevation).
+3. Allow inbound UDP 5001 for the application. If the Windows prompt was
+   dismissed, the dialog shows the exact command to run as administrator.
+4. Scan; the board appears as `192.168.1.51` (or its configured address).
+5. Connect and Start; the status bar shows `phy=up` and a packet rate.
+
+The dialog separates the three common failures: no reply at all, control
+answered but no data (firewall), and no host adapter on the board's subnet
+(DHCP/APIPA).
+
+## Status bar
+
+| Field | Meaning |
+|---|---|
+| `pps` | packets received per second |
+| `lost` | sequence gaps seen by the host (network loss) |
+| `invalid` | packets that failed the header or CRC check; turns red |
+| `skip` | the board's own transmit-skip counter from `STATUS` |
+| `rate` | sample rate reported in the packet header |
+| `phy` | link state reported by the board (`up`/`down`) |
+| `rec` | recording state, elapsed time and projected size |
+
+Known limitation: the firmware does not report its receive-ring drop counter
+over `STATUS`, so a board-side drop that never reaches the network is not
+visible in the window. It appears only as missing time in the capture. A small
+firmware change could add `drop=` to the `STATUS` reply.
+
+## Capture location
+
+Recordings default to `Documents\STM32-DAQ\captures`, one folder per run:
+
+```text
+2026-12-02_140512_192.168.1.51\
+  data.csv      one row per frame, full rate
+  meta.json     HELLO identity, channels, rate, operator, anchors
+  events.log    start/stop, rate changes, markers, sequence gaps
+```
+
+`meta.json` is the data dictionary: channel names, units and scale live there, so
+a CSV stays interpretable without the application that wrote it.
+
+## On-site network
+
+The board expects a static address on a direct Ethernet cable, for example
+`192.168.1.51/24` with the notebook at `192.168.1.106/24`. No DHCP server, no
+gateway and no internet are required.

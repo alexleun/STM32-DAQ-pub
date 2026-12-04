@@ -1,0 +1,25 @@
+from __future__ import annotations
+
+from stm32daq.gui.config import AppConfig, config_file, load, save
+
+
+def test_config_round_trip(tmp_path) -> None:
+    config = AppConfig(board="192.168.1.51", operator="alex", capture_root=str(tmp_path))
+    save(config)
+
+    loaded = load()
+    assert loaded.board == "192.168.1.51"
+    assert loaded.operator == "alex"
+    assert loaded.capture_root == str(tmp_path)
+
+
+def test_missing_config_uses_defaults(tmp_path) -> None:
+    path = config_file()
+    if path.exists():
+        path.unlink()
+    assert load().board == "192.168.1.50"
+
+
+def test_malformed_config_is_ignored() -> None:
+    config_file().write_text("{not json", encoding="utf-8")
+    assert load().board == "192.168.1.50"

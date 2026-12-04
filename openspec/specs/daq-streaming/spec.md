@@ -1,0 +1,263 @@
+# daq-streaming Specification
+
+## Purpose
+Defines how acquired samples leave the board: IPv4/UDP network identity, a control
+plane for starting and stopping a stream, a self-describing binary packet format,
+and loss-aware streaming diagnostics that a host can validate.
+
+## Requirements
+
+### Requirement: Static network identity and link reporting
+
+The board SHALL obtain the IPv4 address `192.168.1.50` with netmask
+`255.255.255.0` and gateway `192.168.1.1`, using a locally administered MAC
+address. It SHALL answer ICMP echo requests when the Ethernet link is up and SHALL
+report link state changes on the serial console.
+
+#### Scenario: Board is reachable
+
+- **WHEN** the Ethernet cable is connected and the host runs `ping 192.168.1.50`
+- **THEN** the board replies to the echo requests
+
+#### Scenario: Link loss is reported
+
+- **WHEN** the Ethernet cable is disconnected while the board is running
+- **THEN** the serial console reports the link-down transition
+- **AND** the board stops transmitting sample packets
+
+### Requirement: UDP control plane
+
+The board SHALL listen for IPv4/UDP commands on port `5000`: `START`, `STOP`,
+`STATUS`, `HELLO` (alias `INFO`) and `RATE <hz>`, case-insensitive. `START`
+streams to the sender on port 5001, `STOP` ends the stream, `STATUS` summarises
+state, `HELLO` reports identity and capabilities, and `RATE` selects the trigger
+rate. Unknown commands return an error.
+
+#### Scenario: Start streaming
+
+- **WHEN** the host sends `START` to port 5000
+- **THEN** the board replies with an acknowledgement containing the destination
+  address and port 5001
+- **AND** sample packets begin arriving at that destination
+
+#### Scenario: Stop streaming
+
+- **WHEN** the host sends `STOP` while streaming
+- **THEN** the board acknowledges the command
+- **AND** no new sample packets are sent after the acknowledgement
+
+#### Scenario: Status query
+
+- **WHEN** the host sends `STATUS`
+- **THEN** the reply contains the streaming state, packet count, dropped and
+  skipped packet count, channel count and the active sample rate
+
+#### Scenario: Unknown command
+
+- **WHEN** the host sends an unrecognized command
+- **THEN** the board replies with an error indication
+- **AND** the current streaming state is unchanged
+
+#### Scenario: Rate change is accepted
+
+- **WHEN** the host sends `RATE 5000` while not streaming
+- **THEN** the board acknowledges with the accepted rate
+- **AND** subsequent packets report a sample rate of 5000 Hz
+
+#### Scenario: Rate change is refused while streaming
+
+- **WHEN** the host sends `RATE 5000` during an active stream
+- **THEN** the board replies with an error and the stream continues at the
+  previous rate
+
+#### Scenario: Unsupported rate is refused
+
+- **WHEN** the host sends a rate outside the supported presets
+- **THEN** the board replies with an error and the rate is unchanged
+
+### Requirement: Self-describing binary sample packet
+
+Each data packet SHALL begin with a 28-byte little-endian header carrying magic
+`DAQ1`, version, header length, flags, sequence, board timestamp, sample rate,
+channel count, frame count, payload length and a CRC-16 of the payload. Version 4
+packets SHALL carry seventeen channels (A0-A14, VREFINT, temperature) as 40-frame
+blocks of unsigned 16-bit samples, and SHALL fit one Ethernet frame without
+fragmentation.
+
+#### Scenario: Host parses a packet
+
+- **WHEN** the host receives a version 4 data packet
+- **THEN** the magic is `DAQ1`, the channel count is 17, the frame count is 40,
+  the payload length equals frames × channels × 2, and the payload CRC matches
+
+#### Scenario: Host accepts a legacy packet
+
+- **WHEN** the host receives a version 1, 2 or 3 data packet
+- **THEN** the host decodes it with five, eight or eleven channels respectively
+  and the frame count from the header
+
+#### Scenario: Sequence continuity
+
+- **WHEN** the host receives a continuous stream without loss
+- **THEN** each packet's sequence number is exactly one greater than the previous
+  packet's sequence number, modulo 2^32
+
+#### Scenario: Corrupt packet is rejected
+
+- **WHEN** a packet has a bad magic, inconsistent length, unknown version, or bad
+  payload CRC
+- **THEN** the host counts it as invalid and does not add it to the capture
+
+#### Scenario: Packet size fits one Ethernet frame
+
+- **WHEN** a version 4 packet is transmitted
+- **THEN** the UDP datagram is 1388 bytes, below the Ethernet MTU, and is not
+  IP-fragmented
+
+### Requirement: Streaming never blocks acquisition
+
+If the transmitter has no free buffer or no complete block is available, the board
+SHALL skip that packet rather than block the acquisition path. It SHALL increment
+a skip/drop counter and expose the counter in `STATUS` and in periodic serial
+diagnostics. The board SHALL NOT transmit partially filled packets or fabricated
+samples.
+
+#### Scenario: Host stops reading
+
+- **WHEN** the host stops receiving while acquisition continues
+- **THEN** sampling and the acquisition counters continue to advance
+- **AND** the packet skip/drop counter increases
+
+#### Scenario: Host resumes reading
+
+- **WHEN** the host resumes receiving after a stall
+- **THEN** streaming resumes with current data
+- **AND** the host can detect the sequence gap
+
+### Requirement: Stream lifecycle is deterministic
+
+At most one UDP destination SHALL be active. A new `START` SHALL replace the
+previous destination. Streaming SHALL NOT begin before the Ethernet link is up,
+and `STOP` SHALL take effect within one packet.
+
+#### Scenario: Start before link is up
+
+- **WHEN** the host sends `START` while the Ethernet link is down
+- **THEN** the board reports that streaming is unavailable
+- **AND** no sample packets are sent
+
+#### Scenario: Replace destination
+
+- **WHEN** a second host sends `START` during an active stream
+- **THEN** the board stops sending to the previous destination
+- **AND** sends subsequent packets to the new destination
+
+### Requirement: Host capture tool validates the stream
+
+The repository SHALL provide a host-side tool that sends `START`, receives and
+validates packets, reports packet rate, sample rate, sequence gaps, and invalid
+packets, and can write a CSV capture. The tool SHALL take the channel count,
+frame count and channel labels from the packet header and SHALL accept versions
+1 to 4. It SHALL send `STOP` on exit and return a non-zero exit code when no
+valid packets arrive or validation fails.
+
+#### Scenario: Successful capture
+
+- **WHEN** the tool is run against a running board for a fixed duration
+- **THEN** it reports a non-zero packet rate, the channel count from the packet
+  header, and no invalid packets
+- **AND** it writes a CSV file with one column per channel when requested
+
+#### Scenario: No stream available
+
+- **WHEN** the tool receives no valid packets within its timeout
+- **THEN** it exits with a non-zero status and an explanatory message
+
+### Requirement: Streaming diagnostics on the serial console
+
+The periodic serial diagnostics SHALL include Ethernet link state, IPv4 address,
+UDP streaming state, transmitted packet count, and skipped/dropped packet count.
+
+#### Scenario: Streaming status is visible
+
+- **WHEN** the board is streaming and the serial console is open
+- **THEN** each periodic status line includes the stream state and packet counters
+
+### Requirement: Per-board static IPv4 configuration
+
+The board IPv4 address SHALL be selectable at build time without editing
+CubeMX-generated code. The default SHALL be `192.168.1.50`. Building with a
+different address SHALL make the board use that address and report it in the
+boot banner and status display.
+
+#### Scenario: Unique board address
+
+- **WHEN** the firmware is built with `192.168.1.51` and flashed
+- **THEN** the board responds at `192.168.1.51`
+- **AND** the banner/status reports `192.168.1.51`
+
+#### Scenario: Default address
+
+- **WHEN** the firmware is built without an override
+- **THEN** the board uses `192.168.1.50`
+
+### Requirement: Unique per-device MAC address
+
+The board SHALL derive a locally administered unicast MAC address from the
+MCU's unique 96-bit UID. It SHALL NOT use the same fixed MAC on multiple boards
+connected to the same LAN.
+
+#### Scenario: Two boards on one LAN
+
+- **WHEN** two boards are connected to the same switch
+- **THEN** they use different MAC addresses
+- **AND** each responds at its configured IPv4 address
+
+### Requirement: Host static-IP helper for no-DHCP LANs
+
+The repository SHALL provide a host-side helper that sets the wired Ethernet
+adapter to a static address for the isolated DAQ LAN. It SHALL NOT change the
+Wi-Fi adapter's DHCP configuration.
+
+#### Scenario: Configure the host
+
+- **WHEN** the helper is run as administrator with the default settings
+- **THEN** the wired Ethernet adapter has `192.168.1.106/24`
+- **AND** the Wi-Fi adapter remains on DHCP
+
+### Requirement: Channel metadata and capability reporting
+
+`HELLO` SHALL return, in one datagram, the device name, firmware revision,
+protocol version, channel count, frame count, sample rate and one descriptor line
+per channel giving its index, name, unit and nominal scale. The descriptor set
+SHALL describe the same channels and order that the data packets carry.
+
+#### Scenario: Host discovers the channel set
+
+- **WHEN** the host sends `HELLO`
+- **THEN** the reply states the channel count and lists one descriptor per channel
+  in data order, each with a name and a unit
+
+#### Scenario: Descriptors match the data
+
+- **WHEN** a capture is decoded using the `HELLO` descriptors
+- **THEN** the number of descriptors equals the header channel count and the names
+  line up with the frames in the payload
+
+### Requirement: Host tools use reported metadata
+
+The host capture and channel-check tools SHALL query `HELLO` before streaming and
+SHALL use the reported channel names when they are available, falling back to a
+built-in layout table when the device does not answer `HELLO`.
+
+#### Scenario: Metadata is used when available
+
+- **WHEN** the tool runs against a board that answers `HELLO`
+- **THEN** its per-channel output uses the reported names rather than the built-in
+  table
+
+#### Scenario: Older firmware still works
+
+- **WHEN** the tool runs against a board that does not answer `HELLO`
+- **THEN** it falls back to the layout implied by the packet version and still
+  decodes the stream

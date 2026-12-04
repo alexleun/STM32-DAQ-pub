@@ -1,0 +1,195 @@
+# UDP protocol
+
+The board uses IPv4/UDP with a static address:
+
+| Item | Value |
+|---|---|
+| Board IP | `192.168.1.50` default; per-board via `build.cmd -BoardIp` |
+| Netmask | `255.255.255.0` |
+| Gateway | `192.168.1.1` (optional on an isolated LAN) |
+| MAC | UID-derived `02:xx:xx:xx:xx:xx` (unique per board) |
+| Control port | UDP `5000` |
+| Data port | UDP `5001` |
+
+## Control plane (port 5000)
+
+Commands are ASCII, case-insensitive, and may be terminated with `\r\n`, `\n`,
+or no terminator.
+
+| Command | Reply | Effect |
+|---|---|---|
+| `START` | `OK START <ip>:5001` | Stream to the sender's IPv4 address on port 5001 |
+| `STOP` | `OK STOP` | Stop the stream |
+| `STATUS` | `STATUS link=<up/down> stream=<on/off> tx=<n> skip=<n> channels=<n> rate=<hz>` | Query state, counters, channel count and active rate |
+| `HELLO` / `INFO` | identity line + one `CH` line per channel + `CHEND` | Discover identity, capability and channel metadata |
+| `RATE <hz>` | `OK RATE <hz>` | Select the trigger rate (10000, 5000, 2000, 1000) |
+| anything else | `ERR UNKNOWN` | No state change |
+
+A `START` received while the Ethernet link is down returns `ERR LINK DOWN` and
+does not start a stream. A later `START` from a different host replaces the
+destination.
+
+`RATE` is refused with `ERR RATE BUSY` while a stream is active, and with
+`ERR RATE (10000, 5000, 2000, 1000)` for any other value. Changing the rate
+resets the TIM2 counter, so at most one trigger interval is elongated; the next
+packet header carries the new `sample_rate_hz`.
+
+### Discovery (`HELLO`)
+
+One datagram, line oriented, terminated by `CHEND`:
+
+```text
+HELLO stm32-daq fw=1.0.0 proto=4 ch=17 frames=40 rate=10000 board=192.168.1.51 up=123s
+CH 0 A0 V 811
+CH 1 A1 V 811
+...
+CH 14 A14 V 811
+CH 15 VREF V 811
+CH 16 TEMP raw 0
+CHEND
+```
+
+Each `CH` line is `<index> <name> <unit> <nominal uV/count>`. The order and count
+match the payload: a host can build its channel table from this reply instead of
+hard-coding a layout per protocol version. `811` is `VDDA/4095` at 3.32 V; for
+absolute volts the host still applies the ratiometric correction from VREFINT
+(`raw * 1.21 V * 4095 / vref_raw / 4095`). `TEMP` is reported as `raw` with scale
+`0`. Older firmware ignores `HELLO`, so the shipped tools fall back to a built-in
+layout table (and accept the same reply shape from future firmware).
+
+## Data plane (port 5001)
+
+One UDP datagram carries exactly one acquisition block, little-endian.
+The current firmware sends **protocol version 4** (40 frames of 17 channels).
+
+| Version | Channels | Frames | Payload | Datagram |
+|---|---:|---:|---:|---:|
+| 4 (current) | 17 | 40 | 1360 B | 1388 B |
+| 3 (legacy) | 11 | 64 | 1408 B | 1436 B |
+| 2 (legacy) | 8 | 64 | 1024 B | 1052 B |
+| 1 (legacy) | 5 | 64 | 640 B | 668 B |
+
+All fit below the Ethernet MTU, so there is no IP fragmentation. The host takes
+the frame count from the header, so a version implies its layout but not its
+block size.
+
+### Header (28 bytes, identical in all versions)
+
+| Offset | Size | Type | Field | Value |
+|---:|---:|---|---|---|
+| 0 | 4 | char[4] | magic | `DAQ1` |
+| 4 | 1 | u8 | version | 4 (current), 3/2/1 (legacy) |
+| 5 | 1 | u8 | header_len | 28 |
+| 6 | 2 | u16 | flags | bit 0 = stream active |
+| 8 | 4 | u32 | sequence | increments per transmitted packet |
+| 12 | 4 | u32 | timestamp_ms | board tick when the block was published |
+| 16 | 4 | u32 | sample_rate_hz | per-channel rate: 10000 default, or the selected `RATE` preset |
+| 20 | 2 | u16 | channels | 17 (v4), 11 (v3), 8 (v2) or 5 (v1) |
+| 22 | 2 | u16 | frames | 40 (v4) or 64 (v1-v3) |
+| 24 | 2 | u16 | payload_bytes | `frames × channels × 2` |
+| 26 | 2 | u16 | crc16 | CRC-16/CCITT-FALSE over the payload |
+| 28 | n | u16[] | payload | frame-major interleaved samples |
+
+The host reads `version` and `channels` from every header and must not assume a
+fixed channel count.
+
+### Payload order
+
+**Version 4** (17 channels per frame):
+
+```text
+A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, VREFINT, temperature
+```
+
+**Version 3** (11 channels per frame):
+
+```text
+A0, A1, A2, A3, A4, A5, A6, A7, A8, VREFINT, temperature
+```
+
+**Version 2** (8 channels per frame):
+
+```text
+A0, A1, A2, A3, A4, A5, VREFINT, temperature
+```
+
+**Version 1** (5 channels per frame):
+
+```text
+A0, A1, A2, VREFINT, temperature
+```
+
+The payload is frame-major: frame 0 all channels, frame 1 all channels, and so
+on. Each sample is a right-aligned unsigned 12-bit value stored as `uint16`.
+
+### Channel sources (version 3 and 4)
+
+| Channel | Pin | Converter |
+|---|---|---|
+| A0 | PA3 | ADC1_IN3 |
+| A1 | PC0 | ADC1_IN10 |
+| A2 | PC3 | ADC1_IN13 |
+| A3 | PF3 | ADC3_IN9 |
+| A4 | PF5 | ADC3_IN15 |
+| A5 | PF10 | ADC3_IN8 |
+| A6 | PA5 | ADC1_IN5 |
+| A7 | PA6 | ADC1_IN6 |
+| A8 | PB1 | ADC1_IN9 |
+| A9 | PC2 | ADC3_IN12 |
+| A10 | PF4 | ADC3_IN14 |
+| A11 | PF6 | ADC3_IN4 |
+| A12 | PF7 | ADC3_IN5 |
+| A13 | PF8 | ADC3_IN6 |
+| A14 | PF9 | ADC3_IN7 |
+| VREFINT | internal | ADC1_IN17 |
+| temperature | internal | ADC1_IN18 |
+
+ADC1 and ADC3 sample on the same 10 kHz trigger. The firmware pairs the two
+converters' DMA halves, merges them into one frame-major block, and only then
+publishes it. If a half is still waiting when the same half is signalled again,
+the board reports `ADC sync` as a fault and stops sending rather than sending
+mismatched data.
+
+### CRC
+
+CRC-16/CCITT-FALSE: polynomial `0x1021`, initial value `0xFFFF`, no reflection,
+no final XOR. It covers the payload only (`payload_bytes` bytes).
+
+### Rates
+
+- Trigger: 10 kHz default, selectable at run time via `RATE` (10000, 5000, 2000, 1000 Hz)
+- Frames: 40 per block, so the block rate is `rate / 40`
+- Channels: 17 (v4) → 170,000 samples/s aggregate at 10 kHz, 10 kSPS per channel
+- Datagrams: 250 per second at 10 kHz (125 at 5 kHz, 50 at 2 kHz, 25 at 1 kHz)
+- Payload bandwidth (v4): 1360 × 250 = 340 KB/s at 10 kHz
+
+## Host validation
+
+```bat
+python tools\udp_receiver.py --seconds 10
+python tools\udp_receiver.py --seconds 10 --csv capture.csv
+```
+
+The receiver accepts versions 1, 2 and 3 as well as 4, reads the channel count
+from the header, labels the output by layout, and writes one CSV column per
+channel. It sends `HELLO` first and uses the reported channel names when the
+board answers; `--no-hello` exercises the built-in fallback table.
+
+Expected result for version 4:
+
+```text
+device       : HELLO stm32-daq fw=1.0.0 proto=4 ch=17 frames=40 rate=10000 ...
+protocol     : v4, 17 channels (A0..A14, VREF, TEMP)
+metadata     : HELLO descriptors
+packets      : ~2500 in 10 s
+frames       : ~99880
+invalid      : 0
+lost (seq)   : 0-1
+packet rate  : ~250 pps
+frame rate   : ~10.00 kFrames/s
+sample rate  : ~170 kSPS aggregate (~10.00 kSPS/ch)
+VREF raw     : min 1489  avg ~1492  max 1496
+```
+
+A single initial sequence gap is normal: the first datagram may be lost while
+ARP resolves the host MAC. Later gaps indicate real packet loss.

@@ -1,0 +1,185 @@
+# Spec Delta
+
+## Purpose
+
+Defines the operator-facing host application: discovering and connecting to DAQ
+boards, viewing live signals, recording captures, diagnosing the network path,
+and running the same commands from a window or a terminal.
+
+## ADDED Requirements
+
+### Requirement: Board discovery and connection
+
+The application SHALL discover boards by sending `HELLO` to every address in the
+configured /24 on the control port and listing each board that answers with its
+address, firmware, channel count and rate. It SHALL open a live session only
+against a board the operator selects or enters, and SHALL report an unreachable
+board as a network condition, not as a data fault.
+
+#### Scenario: Scan finds a board
+
+- **WHEN** the operator scans the LAN with a board connected and powered
+- **THEN** the device list shows that board's address, firmware, channel count and
+  rate
+- **AND** selecting it opens a live session
+
+#### Scenario: Scan finds nothing
+
+- **WHEN** no board answers the scan
+- **THEN** the application reports that no board was found
+- **AND** it still accepts a manually entered address
+
+#### Scenario: Board disappears during a session
+
+- **WHEN** sample packets stop arriving during a live session and later resume
+- **THEN** the application shows the interruption and resumes displaying data
+  without requiring a restart
+
+### Requirement: Live signal view
+
+The application SHALL plot the selected channels as a scrolling time series with
+a per-channel colour and current value, and SHALL keep the interface responsive at
+the full acquisition rate. Display downsampling SHALL preserve each pixel's sample
+extremes so short transients are not hidden.
+
+#### Scenario: Full channel count at full rate
+
+- **WHEN** a session receives 17 channels at 10 kSPS each
+- **THEN** the trend updates continuously and the window remains responsive to
+  input
+
+#### Scenario: Operator pauses and zooms
+
+- **WHEN** the operator pauses the trend and zooms into a time range
+- **THEN** the displayed samples are those already received, and acquisition and
+  recording continue unaffected
+
+#### Scenario: Channel hidden
+
+- **WHEN** the operator clears a channel from the list
+- **THEN** that channel is removed from the trend and numeric panel
+- **AND** the stream and any recording are unchanged
+
+### Requirement: Recording control
+
+The application SHALL record the full-rate stream to a session while showing
+elapsed time and projected size, SHALL accept an operator note and free-text
+markers during the run, and SHALL refuse a second concurrent recording.
+
+#### Scenario: Record a run
+
+- **WHEN** the operator starts a recording, enters a run name and stops it after
+  a period
+- **THEN** a complete session exists on disk with data for the recorded interval
+
+#### Scenario: Marker during a run
+
+- **WHEN** the operator adds a marker while recording
+- **THEN** the marker text and its capture-relative time are written to the
+  session event log
+
+#### Scenario: Second recording refused
+
+- **WHEN** the operator starts a recording while one is active
+- **THEN** the request is refused and the active recording continues
+
+### Requirement: Command console
+
+The graphical application SHALL provide an in-window console that runs the same
+commands as the command-line interface, SHALL echo each command and its reply, and
+SHALL remain usable while acquisition is running.
+
+#### Scenario: Change rate from the console
+
+- **WHEN** the operator enters `rate 5000` in the console while not streaming
+- **THEN** the console shows the accepted rate and subsequent packets report
+  5000 Hz
+
+#### Scenario: Unknown command
+
+- **WHEN** the operator enters an unrecognized command
+- **THEN** the console shows an error and the session state is unchanged
+
+### Requirement: Network diagnostics
+
+The application SHALL distinguish a board that is unreachable, a board that
+acknowledges control commands but delivers no sample packets, and a host adapter
+without an address on the board's subnet, and SHALL present the corrective step
+for each. It SHALL list host adapters with IPv4 address and link state and SHALL
+set a static address on a selected adapter after elevation.
+
+#### Scenario: Inbound data blocked
+
+- **WHEN** `START` is acknowledged but no sample packet arrives within a short
+  timeout
+- **THEN** the application reports that inbound data is blocked and shows the
+  firewall guidance for the running executable
+
+#### Scenario: Adapter without a usable address
+
+- **WHEN** the chosen adapter has an APIPA or out-of-subnet address
+- **THEN** the application reports the mismatch and offers to set an address on the
+  board's subnet
+
+#### Scenario: Healthy path
+
+- **WHEN** the board is reachable and packets arrive
+- **THEN** no diagnostic warning is shown
+
+### Requirement: Demo mode
+
+The application SHALL offer a demo mode that needs no board: it SHALL answer the
+control plane on loopback and emit valid protocol packets carrying generated
+signals, so the interface can be exercised and tested without hardware.
+
+#### Scenario: Start the demo
+
+- **WHEN** the operator selects demo mode
+- **THEN** the application connects to the simulator, shows generated channels and
+  can record them
+
+#### Scenario: Demo honours control commands
+
+- **WHEN** a rate change or stop command is issued against the demo
+- **THEN** the simulator obeys it and the application reflects the change
+
+### Requirement: Stream health indication
+
+The application SHALL display sample rate, packet rate, invalid packet count,
+board drop count, link state, VREF and temperature. It SHALL raise a visible
+warning when recording cannot keep up and blocks are lost.
+
+#### Scenario: Healthy stream
+
+- **WHEN** packets arrive at the expected rate with valid checksums
+- **THEN** the status area shows zero invalid packets and zero drops
+
+#### Scenario: Recorder falls behind
+
+- **WHEN** the recorder cannot write fast enough and loses queued blocks
+- **THEN** the application shows a warning with the number of lost blocks and the
+  recording continues
+
+### Requirement: Headless command-line interface
+
+The host package SHALL provide a command-line interface with subcommands for
+identity, channel check, monitoring, capture, rate selection and opening the
+graphical application. Each command SHALL return a non-zero exit status on failure
+and SHALL work without the graphical dependencies installed.
+
+#### Scenario: Capture succeeds
+
+- **WHEN** the operator runs a capture against a healthy board for a fixed
+  duration
+- **THEN** the command writes a session and exits with status zero
+
+#### Scenario: Capture fails
+
+- **WHEN** no valid packets arrive during a capture
+- **THEN** the command reports the failure and exits with a non-zero status
+
+#### Scenario: GUI dependencies absent
+
+- **WHEN** the graphical toolkit is not installed
+- **THEN** the non-graphical subcommands still run; only the command that opens the
+  window reports the missing dependency

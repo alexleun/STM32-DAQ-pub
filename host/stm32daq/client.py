@@ -1,0 +1,273 @@
+"""UDP client for one DAQ board.
+
+Control commands travel on the control port and are answered there; samples
+arrive on the fixed data port. A receive thread decodes packets, keeps counters
+and hands each block to subscribers, so the UI or a recorder never touches a
+socket.
+"""
+from __future__ import annotations
+
+import socket
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass
+from typing import Callable
+
+from . import protocol as p
+
+
+class DaqError(RuntimeError):
+    """Raised when the board cannot be reached or refuses a command."""
+
+
+@dataclass(frozen=True)
+class SampleBlock:
+    sequence: int
+    timestamp_ms: int
+    sample_rate_hz: int
+    channels: int
+    frames: int
+    values: tuple[tuple[int, ...], ...]
+    payload: bytes
+
+
+@dataclass(frozen=True)
+class ClientStats:
+    packets: int
+    frames: int
+    invalid: int
+    lost: int
+    pps: float
+    rate_hz: int
+    silent_s: float
+    link_up: bool | None
+    board_tx: int
+    connected: bool
+
+
+BlockCallback = Callable[[SampleBlock], None]
+
+
+class DaqClient:
+    def __init__(
+        self,
+        board: str = "192.168.1.50",
+        *,
+        control_port: int = p.CONTROL_PORT,
+        data_port: int = p.DATA_PORT,
+        timeout: float = 1.0,
+        silent_timeout: float = 2.0,
+        bind_address: str = "",
+    ) -> None:
+        self.board = board
+        self.control_port = control_port
+        self.data_port = data_port
+        self.timeout = timeout
+        self.silent_timeout = silent_timeout
+        self.bind_address = bind_address
+        self.device: p.DeviceInfo | None = None
+
+        self._control = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._control.bind((bind_address, 0))
+        self._control.settimeout(timeout)
+
+        self._data: socket.socket | None = None
+        self._thread: threading.Thread | None = None
+        self._closing = threading.Event()
+        self._lock = threading.Lock()
+        self._subscribers: list[BlockCallback] = []
+
+        self._packets = 0
+        self._frames = 0
+        self._invalid = 0
+        self._lost = 0
+        self._expected_seq: int | None = None
+        self._last_rate = 0
+        self._last_packet_at: float | None = None
+        self._recent: deque[float] = deque(maxlen=1024)
+        self._last_status: dict[str, str] = {}
+
+    # -- discovery ---------------------------------------------------------
+
+    def hello(self) -> p.DeviceInfo:
+        reply = self._request("HELLO")
+        info = p.parse_hello(reply)
+        self.device = info
+        return info
+
+    def connect(self) -> p.DeviceInfo:
+        """Query HELLO and start the receive thread."""
+        if self._thread is not None:
+            return self.device or self.hello()
+
+        info = self.hello()
+
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
+        try:
+            sock.bind((self.bind_address, self.data_port))
+        except OSError as exc:
+            sock.close()
+            raise DaqError(
+                f"cannot bind UDP {self.data_port}: another capture may be running ({exc})"
+            ) from exc
+        sock.settimeout(0.5)
+        self._data = sock
+
+        self._closing.clear()
+        self._thread = threading.Thread(target=self._rx_loop, name="daq-rx", daemon=True)
+        self._thread.start()
+        return info
+
+    # -- control -----------------------------------------------------------
+
+    def _request(self, command: str) -> str:
+        try:
+            self._control.sendto(p.encode_command(command), (self.board, self.control_port))
+            data, _ = self._control.recvfrom(4096)
+        except socket.timeout as exc:
+            raise DaqError(f"no reply from {self.board}:{self.control_port}") from exc
+        except OSError as exc:
+            # Windows reports WSAECONNRESET when the ICMP port-unreachable from a
+            # missing board arrives; from the operator's point of view that is
+            # still "no reply".
+            raise DaqError(
+                f"no reply from {self.board}:{self.control_port} ({exc})"
+            ) from exc
+        return data.decode("ascii", errors="replace").strip()
+
+    def start(self) -> str:
+        reply = self._request("START")
+        if not reply.startswith("OK START"):
+            raise DaqError(reply)
+        with self._lock:
+            self._expected_seq = None
+        return reply
+
+    def stop(self) -> str:
+        return self._request("STOP")
+
+    def status(self) -> dict[str, str]:
+        text = self._request("STATUS")
+        fields: dict[str, str] = {}
+        for token in text.split()[1:]:
+            if "=" in token:
+                key, value = token.split("=", 1)
+                fields[key] = value
+        with self._lock:
+            self._last_status = fields
+        return fields
+
+    def set_rate(self, hz: int) -> str:
+        reply = self._request(f"RATE {int(hz)}")
+        if not reply.startswith("OK RATE"):
+            raise DaqError(reply)
+        return reply
+
+    # -- receive -----------------------------------------------------------
+
+    def subscribe(self, callback: BlockCallback) -> None:
+        with self._lock:
+            if callback not in self._subscribers:
+                self._subscribers.append(callback)
+
+    def unsubscribe(self, callback: BlockCallback) -> None:
+        with self._lock:
+            if callback in self._subscribers:
+                self._subscribers.remove(callback)
+
+    def _rx_loop(self) -> None:
+        assert self._data is not None
+        while not self._closing.is_set():
+            try:
+                data, _ = self._data.recvfrom(4096)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+
+            now = time.monotonic()
+            try:
+                header, payload = p.decode_packet(data)
+                values = p.unpack_frames(payload, header.channels, header.frames)
+            except p.ProtocolError:
+                with self._lock:
+                    self._invalid += 1
+                continue
+
+            block = SampleBlock(
+                sequence=header.sequence,
+                timestamp_ms=header.timestamp_ms,
+                sample_rate_hz=header.sample_rate_hz,
+                channels=header.channels,
+                frames=header.frames,
+                values=values,
+                payload=payload,
+            )
+
+            with self._lock:
+                previous = self._expected_seq
+                if previous is None:
+                    self._expected_seq = (header.sequence + 1) & 0xFFFFFFFF
+                else:
+                    gap = (header.sequence - previous) & 0xFFFFFFFF
+                    if gap:
+                        self._lost += gap
+                    self._expected_seq = (header.sequence + 1) & 0xFFFFFFFF
+                self._packets += 1
+                self._frames += header.frames
+                self._last_rate = header.sample_rate_hz
+                self._last_packet_at = now
+                self._recent.append(now)
+                subscribers = tuple(self._subscribers)
+
+            for callback in subscribers:
+                try:
+                    callback(block)
+                except Exception:  # a bad subscriber must not kill the receive loop
+                    continue
+
+    # -- state -------------------------------------------------------------
+
+    def snapshot(self) -> ClientStats:
+        with self._lock:
+            now = time.monotonic()
+            silent = float("inf") if self._last_packet_at is None else now - self._last_packet_at
+            if len(self._recent) >= 2:
+                span = self._recent[-1] - self._recent[0]
+                pps = (len(self._recent) - 1) / span if span > 0 else 0.0
+            else:
+                pps = 0.0
+            link_value = self._last_status.get("link")
+            return ClientStats(
+                packets=self._packets,
+                frames=self._frames,
+                invalid=self._invalid,
+                lost=self._lost,
+                pps=pps,
+                rate_hz=self._last_rate,
+                silent_s=silent,
+                link_up=None if link_value is None else link_value == "up",
+                board_tx=int(self._last_status.get("tx", "0") or 0),
+                connected=bool(
+                    self._last_packet_at is not None and silent < self.silent_timeout
+                ),
+            )
+
+    def close(self) -> None:
+        self._closing.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+            self._thread = None
+        if self._data is not None:
+            self._data.close()
+            self._data = None
+        self._control.close()
+
+    def __enter__(self) -> "DaqClient":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
