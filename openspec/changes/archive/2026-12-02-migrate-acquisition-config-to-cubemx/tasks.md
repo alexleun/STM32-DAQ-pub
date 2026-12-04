@@ -2,7 +2,7 @@
 
 ## 1. Baseline and reference material
 
-- [x] 1.1 Capture the pre-change baseline on DAQ-02 (`.51`): `build.cmd -BoardIp 192.168.1.51`, `flash.cmd -StlinkSn <SN>`, `monitor.cmd -Port COM5 -Seconds 6`, and `python tools\udp_receiver.py --board 192.168.1.51 --seconds 10`; record pps, kSPS/ch, invalid, drops, and VREF range in the change notes.
+- [x] 1.1 Capture the pre-change baseline on DAQ-02 (`.51`): `build.cmd -BoardIp 192.168.1.51`, `flash.cmd -StlinkSn <probe SN>`, `monitor.cmd -Port COM5 -Seconds 6`, and `python tools\udp_receiver.py --board 192.168.1.51 --seconds 10`; record pps, kSPS/ch, invalid, drops, and VREF range in the change notes.
 - [x] 1.2 Save copies of `DAQBoard.ioc`, `Core/`, and `App/Src/acq.c` as the rollback point (git commit or `build/cubemx-baseline/`) and confirm they can be restored with `git checkout -- DAQBoard.ioc Core App/Src/acq.c`.
 
 ## 2. Acquisition configuration in CubeMX
@@ -39,7 +39,7 @@
 - [x] 5.1 Flash DAQ-02 (`.51`) and verify `monitor.cmd -Port COM5 -Seconds 6` prints a status line with `ACQ ~10000Hz`, `drop=0`, `err=0`, and VREF in 1488??498.
 - [x] 5.2 Run `python tools\udp_receiver.py --board 192.168.1.51 --seconds 60` and confirm ~156 pps, 10.00??0.01 kSPS/channel, 0 invalid packets, 0 board drops, and at most one initial sequence gap.
 - [x] 5.3 Re-run the four test hooks (`debug fault`, `debug stall 1000`, `debug txskip 2000`, `debug linkdown`/`linkup`) and confirm the documented evidence is unchanged.
-- [x] 5.4 Rebuild and flash DAQ-01 (`.50`, SN `<SN>`, COM4) and repeat the 10 s capture to confirm both boards behave identically.
+- [x] 5.4 Rebuild and flash DAQ-01 (`.50`, SN `<probe SN>`, COM4) and repeat the 10 s capture to confirm both boards behave identically.
 - [x] 5.5 Run `debug.cmd -Batch` to confirm the firmware still stops at `main()` and the generated initialization order is `MX_DMA_Init` ??`MX_ADC1_Init` ??`MX_TIM2_Init` ??`App_Init`.
 
 ## Workflow follow-up

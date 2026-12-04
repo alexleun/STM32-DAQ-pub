@@ -54,7 +54,7 @@
 
 - [x] 9.1 Add PyInstaller specs for the GUI and CLI in one-folder mode plus a version flag; verify both exes start in a clean folder (GUI offscreen) and `daq.exe --version` prints the version
 - [x] 9.2 Add the version resource, icon and README to the dist folder; verify Windows file properties show the version and the folder runs without Python installed
-- [ ] 9.3 Add `.github/workflows/host.yml` running pytest and the build on `windows-latest`; verify the workflow passes on a push and uploads the zipped artifact
+- [x] 9.3 Add `.github/workflows/host.yml` running pytest and the build on `windows-latest`; verify the workflow passes on a push and uploads the zipped artifact
 
 ## 10. Bench acceptance
 
