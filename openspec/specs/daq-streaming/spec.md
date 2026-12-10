@@ -27,11 +27,11 @@ report link state changes on the serial console.
 
 ### Requirement: UDP control plane
 
-The board SHALL listen for IPv4/UDP commands on port `5000`: `START`, `STOP`,
-`STATUS`, `HELLO` (alias `INFO`) and `RATE <hz>`, case-insensitive. `START`
-streams to the sender on port 5001, `STOP` ends the stream, `STATUS` summarises
-state, `HELLO` reports identity and capabilities, and `RATE` selects the trigger
-rate. Unknown commands return an error.
+The board SHALL accept the case-insensitive IPv4/UDP commands `START`, `STOP`,
+`STATUS`, `HELLO` (alias `INFO`), `RATE <hz>` and `START <port>` on port `5000`.
+`START` streams to the sender, on port 5001 unless a port in 1024-65535 is given;
+`STOP` ends the stream; `STATUS` summarises state; `HELLO` reports identity and
+capabilities; `RATE` selects the trigger rate. Unknown commands return an error.
 
 #### Scenario: Start streaming
 
@@ -39,6 +39,17 @@ rate. Unknown commands return an error.
 - **THEN** the board replies with an acknowledgement containing the destination
   address and port 5001
 - **AND** sample packets begin arriving at that destination
+
+#### Scenario: Start with an explicit port
+
+- **WHEN** the host sends `START 5002`
+- **THEN** the board acknowledges port 5002
+- **AND** sample packets arrive at the sender on port 5002
+
+#### Scenario: Invalid data port is refused
+
+- **WHEN** the host sends `START 0` or `START 70000`
+- **THEN** the board replies with an error and does not change the stream
 
 #### Scenario: Stop streaming
 

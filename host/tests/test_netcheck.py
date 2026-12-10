@@ -51,7 +51,7 @@ def test_unreachable() -> None:
 def test_commands_are_exact() -> None:
     assert netcheck.firewall_command(r"C:\Apps\STM32-DAQ.exe") == (
         'netsh advfirewall firewall add rule name="STM32-DAQ" dir=in action=allow '
-        'program="C:\\Apps\\STM32-DAQ.exe" enable=yes protocol=UDP localport=5001'
+        'program="C:\\Apps\\STM32-DAQ.exe" enable=yes protocol=UDP localport=5001-5010'
     )
     assert netcheck.static_ip_commands("Ethernet", "192.168.1.106") == [
         'netsh interface ipv4 set address name="Ethernet" static 192.168.1.106 255.255.255.0'

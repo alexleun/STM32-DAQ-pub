@@ -36,4 +36,4 @@ def test_firewall_command_is_shown(qapp) -> None:
     dialog.show_firewall()
     text = dialog.command.toPlainText()
     assert "netsh advfirewall" in text
-    assert "localport=5001" in text
+    assert "localport=5001-5010" in text

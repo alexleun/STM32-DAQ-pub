@@ -193,8 +193,10 @@ Rules that keep it coherent:
   `[gui]` extra, so the CLI works on a machine without PySide6.
 - The console pane and the CLI call the same interpreter, so a command must
   behave identically in both. Add commands in `interp.py`, not in the window.
-- Only one process may own UDP 5001; the window and `daq capture` take the same
-  PID lock (`stm32daq/pidlock.py`). Do not bypass it.
+- Only one process may own the UDP data ports; the window and `daq capture` take
+  the same PID lock (`stm32daq/pidlock.py`). One window can hold several boards
+  at once on 5001-5010, one tab and one session per board. Do not bypass the
+  lock.
 - A capture is `data.csv` + `meta.json` + `events.log`. `meta.json` is the data
   dictionary (names, units, firmware, time anchor); never write a session
   without it.

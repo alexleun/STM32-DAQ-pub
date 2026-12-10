@@ -9,7 +9,7 @@ The board uses IPv4/UDP with a static address:
 | Gateway | `192.168.1.1` (optional on an isolated LAN) |
 | MAC | UID-derived `02:xx:xx:xx:xx:xx` (unique per board) |
 | Control port | UDP `5000` |
-| Data port | UDP `5001` |
+| Data port | UDP `5001` default; chosen per `START [<port>]` |
 
 ## Control plane (port 5000)
 
@@ -18,16 +18,19 @@ or no terminator.
 
 | Command | Reply | Effect |
 |---|---|---|
-| `START` | `OK START <ip>:5001` | Stream to the sender's IPv4 address on port 5001 |
+| `START [<port>]` | `OK START <ip>:<port>` | Stream to the sender on port 5001, or on the given port (1024-65535) |
 | `STOP` | `OK STOP` | Stop the stream |
-| `STATUS` | `STATUS link=<up/down> stream=<on/off> tx=<n> skip=<n> channels=<n> rate=<hz>` | Query state, counters, channel count and active rate |
+| `STATUS` | `STATUS link=<up/down> stream=<on/off> tx=<n> skip=<n> channels=<n> rate=<hz> port=<port>` | Query state, counters, channel count, rate and destination port |
 | `HELLO` / `INFO` | identity line + one `CH` line per channel + `CHEND` | Discover identity, capability and channel metadata |
 | `RATE <hz>` | `OK RATE <hz>` | Select the trigger rate (10000, 5000, 2000, 1000) |
 | anything else | `ERR UNKNOWN` | No state change |
 
 A `START` received while the Ethernet link is down returns `ERR LINK DOWN` and
 does not start a stream. A later `START` from a different host replaces the
-destination.
+destination. `START <port>` with a port outside 1024-65535 returns `ERR PORT`
+and leaves the current stream untouched. The optional port is what lets two
+boards stream to one host: each board is started with a different port, so the
+host runs one receiver per port.
 
 `RATE` is refused with `ERR RATE BUSY` while a stream is active, and with
 `ERR RATE (10000, 5000, 2000, 1000)` for any other value. Changing the rate
@@ -57,7 +60,7 @@ absolute volts the host still applies the ratiometric correction from VREFINT
 `0`. Older firmware ignores `HELLO`, so the shipped tools fall back to a built-in
 layout table (and accept the same reply shape from future firmware).
 
-## Data plane (port 5001)
+## Data plane (port 5001 by default)
 
 One UDP datagram carries exactly one acquisition block, little-endian.
 The current firmware sends **protocol version 4** (40 frames of 17 channels).
@@ -168,6 +171,7 @@ no final XOR. It covers the payload only (`payload_bytes` bytes).
 ```bat
 python tools\udp_receiver.py --seconds 10
 python tools\udp_receiver.py --seconds 10 --csv capture.csv
+python tools\udp_receiver.py --board 192.168.1.51 --data-port 5002 --seconds 10
 ```
 
 The receiver accepts versions 1, 2 and 3 as well as 4, reads the channel count

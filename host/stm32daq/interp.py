@@ -96,7 +96,8 @@ class Interpreter:
         line = (
             f"stream={'on' if self._streaming else 'off'} packets={stats.packets} "
             f"frames={stats.frames} pps={stats.pps:.1f} invalid={stats.invalid} "
-            f"lost={stats.lost} rate={stats.rate_hz} recording={recording}"
+            f"lost={stats.lost} rate={stats.rate_hz} port={self.client.data_port} "
+            f"recording={recording}"
         )
         if self.session.recording:
             line += f" elapsed={self.session.elapsed_s:.3f}s folder={self.session.folder}"

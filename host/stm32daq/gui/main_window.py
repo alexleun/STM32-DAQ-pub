@@ -1,6 +1,8 @@
 """Main window: toolbar, live trend, channel list, numeric panel, console."""
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from PySide6.QtCore import QByteArray, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
@@ -12,12 +14,13 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QSplitter,
+    QTabBar,
     QVBoxLayout,
     QWidget,
 )
 
 from .. import __version__, units
-from ..client import ClientStats, DaqClient, DaqError
+from ..client import ClientStats, DaqClient, DaqError, SampleBlock
 from ..interp import Interpreter
 from ..paths import resolve_capture_root
 from ..session import Session, SessionError
@@ -33,6 +36,20 @@ from .trend import TrendWidget
 
 class _Bridge(QObject):
     block = Signal(object)
+
+
+@dataclass
+class BoardSession:
+    board: str
+    control_port: int
+    data_port: int
+    client: DaqClient
+    session: Session
+    interpreter: Interpreter
+    info: object
+    trend: TrendWidget | None = None
+    last_block: SampleBlock | None = None
+    t0_board: int | None = None
 
 
 class RecordDialog(QDialog):
@@ -87,9 +104,10 @@ class MainWindow(QMainWindow):
         self.client: DaqClient | None = None
         self.session: Session | None = None
         self.interpreter: Interpreter | None = None
+        self.boards: dict[str, BoardSession] = {}
+        self.active_board: str | None = None
         self.simulator: Simulator | None = None
         self._last_block = None
-        self._t0_board: int | None = None
         self._names: list[str] = []
         self._vref_index: int | None = None
         self._temp_index: int | None = None
@@ -98,7 +116,6 @@ class MainWindow(QMainWindow):
         self._console_last: list[int] | None = None
 
         self._bridge = _Bridge()
-        self._block_callback = self._bridge.block.emit
         self._bridge.block.connect(self._on_block_gui)
 
         self._build_ui()
@@ -129,6 +146,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("STM32-DAQ")
 
         self.trend = TrendWidget()
+        self._placeholder_trend = self.trend
         self.channels = ChannelPanel()
         self.numeric = NumericPanel()
         self.console = ConsolePane()
@@ -139,8 +157,21 @@ class MainWindow(QMainWindow):
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 0)
         splitter.setSizes([560, 180])
-        self.setCentralWidget(splitter)
         self.splitter = splitter
+
+        self.tabs = QTabBar()
+        self.tabs.setExpanding(True)
+        self.tabs.setDrawBase(False)
+        self.tabs.setToolTip("One tab per connected board; the toolbar acts on the active tab")
+        self.tabs.currentChanged.connect(self._tab_selected)
+
+        central = QWidget()
+        central_layout = QVBoxLayout(central)
+        central_layout.setContentsMargins(0, 0, 0, 0)
+        central_layout.setSpacing(0)
+        central_layout.addWidget(self.tabs)
+        central_layout.addWidget(splitter, 1)
+        self.setCentralWidget(central)
 
         channels_dock = QDockWidget("Channels", self)
         channels_dock.setObjectName("channels-dock")
@@ -194,6 +225,9 @@ class MainWindow(QMainWindow):
         self.act_scan.triggered.connect(self.open_scan)
         self.act_connect = QAction("Connect", self)
         self.act_connect.triggered.connect(self._connect_clicked)
+        self.act_disconnect = QAction("Disconnect", self)
+        self.act_disconnect.triggered.connect(self._disconnect_clicked)
+        self.act_disconnect.setToolTip("Disconnect the active board; other boards keep running")
         self.act_demo = QAction("Demo", self)
         self.act_demo.triggered.connect(self.start_demo)
         self.act_start = QAction("Start", self)
@@ -207,11 +241,14 @@ class MainWindow(QMainWindow):
         self.act_mark.setToolTip("Add a marker line to the current recording")
         self.act_pause = QAction("Pause", self)
         self.act_pause.setCheckable(True)
-        self.act_pause.toggled.connect(self.trend.set_paused)
+        self.act_pause.toggled.connect(
+            lambda paused: self.trend is not None and self.trend.set_paused(paused)
+        )
 
         for action in (
             self.act_scan,
             self.act_connect,
+            self.act_disconnect,
             self.act_demo,
             self.act_start,
             self.act_stop,
@@ -230,44 +267,119 @@ class MainWindow(QMainWindow):
 
     # -- connection --------------------------------------------------------
 
-    def connect_to(self, board: str | None = None) -> bool:
+    def connect_to(
+        self,
+        board: str | None = None,
+        *,
+        data_port: int | None = None,
+        control_port: int | None = None,
+    ) -> bool:
         if board:
             self.config.board = board
             self.board_edit.setText(board)
-        if self.config.board in ("", "0.0.0.0"):
+        target = self.config.board
+        if target in ("", "0.0.0.0"):
             self._notify("ERR enter a board address")
             return False
+        if target in self.boards:
+            self._select_board(target)
+            return True
 
-        self._disconnect_client()
+        port = data_port if data_port is not None else self._allocate_port()
+        if port is None:
+            self._notify("ERR no free UDP data port (5001-5010)")
+            return False
+
         client = DaqClient(
-            self.config.board,
-            control_port=self.control_port,
-            data_port=self.data_port,
+            target,
+            control_port=control_port or self.control_port,
+            data_port=port,
             timeout=0.5,
         )
         try:
             device = client.connect()
         except DaqError as exc:
             client.close()
-            self._notify(f"ERR connect {self.config.board}: {exc}")
+            self._notify(f"ERR connect {target}: {exc}")
             return False
 
-        self.client = client
-        client.subscribe(self._block_callback)
-        self.session = Session(
+        session = Session(
             client,
             capture_root=resolve_capture_root(self.config.capture_root or None),
         )
-        self.interpreter = Interpreter(
+        interpreter = Interpreter(
             client,
-            self.session,
-            schedule=lambda seconds, callback: QTimer.singleShot(
-                int(seconds * 1000), callback
-            ),
+            session,
+            schedule=lambda seconds, cb: QTimer.singleShot(int(seconds * 1000), cb),
             on_change=self._update_actions,
         )
-        self.console.set_interpreter(self.interpreter)
+        entry = BoardSession(
+            board=target,
+            control_port=control_port or self.control_port,
+            data_port=port,
+            client=client,
+            session=session,
+            interpreter=interpreter,
+            info=device,
+            trend=TrendWidget(),
+        )
+        assert entry.trend is not None
+        entry.trend.configure(device.names)
+        self.boards[target] = entry
 
+        def callback(block, name=target):
+            self._bridge.block.emit((name, block))
+
+        client.subscribe(callback)
+
+        self.tabs.blockSignals(True)
+        index = self.tabs.addTab(f"{target} :{port}")
+        self.tabs.setTabData(index, target)
+        self.tabs.blockSignals(False)
+        self._select_board(target)
+        self._notify(
+            f"connected {device.board} fw={device.firmware} ch={device.channels} "
+            f"rate={device.rate_hz} port={port}"
+        )
+        return True
+
+    def _allocate_port(self) -> int | None:
+        used = {entry.data_port for entry in self.boards.values()}
+        base = self.data_port if self.data_port is not None else 5001
+        for port in range(base, base + 10):
+            if port not in used:
+                return port
+        return None
+
+    def _tab_selected(self, index: int) -> None:
+        if index < 0 or index >= self.tabs.count():
+            return
+        board = self.tabs.tabData(index)
+        if isinstance(board, str) and board in self.boards:
+            if board != self.active_board:
+                self._select_board(board)
+
+    def _select_board(self, board: str) -> None:
+        session = self.boards.get(board)
+        if session is None:
+            return
+        self.active_board = board
+        self.client = session.client
+        self.session = session.session
+        self.interpreter = session.interpreter
+        self.console.set_interpreter(session.interpreter)
+
+        if session.trend is not None and session.trend is not self.trend:
+            # Each board keeps its own trend buffer, so a tab switch shows that
+            # board's real history instead of replaying packets.
+            old = self.splitter.replaceWidget(0, session.trend)
+            session.trend.show()
+            self.trend = session.trend
+            if old is not None and old is not self._placeholder_trend:
+                old.hide()
+                old.setParent(None)
+
+        device = session.info
         scales = [desc.scale_uv for desc in device.descriptors]
         self._names = list(device.names)
         self._vref_index = self._names.index("VREF") if "VREF" in self._names else None
@@ -281,48 +393,125 @@ class MainWindow(QMainWindow):
             fmt = units.format_from_dict(data)
             if fmt is not None and name in self._defaults:
                 self._overrides[name] = fmt
-        self.trend.configure(device.names)
+
         self.channels.configure(device.names, device.units, scales)
         self.numeric.configure(device.names, scales)
         for index in range(len(self._names)):
             self._apply_channel_name(index)
         self._apply_visibility()
-        self._last_block = None
-        self._t0_board = None
-        self.setWindowTitle(f"STM32-DAQ - {device.board}")
-        self._notify(
-            f"connected {device.board} fw={device.firmware} "
-            f"ch={device.channels} rate={device.rate_hz}"
-        )
+
+        self._last_block = session.last_block
+        if self._last_block is not None:
+            self.trend.redraw()
+        self.act_pause.blockSignals(True)
+        self.act_pause.setChecked(self.trend.paused)
+        self.act_pause.blockSignals(False)
+
+        count = len(self.boards)
+        title = f"STM32-DAQ - {board}"
+        if count > 1:
+            title += f" ({count} boards)"
+        self.setWindowTitle(title)
+        index = self.tabs.currentIndex()
+        if self.tabs.tabData(index) != board:
+            for row in range(self.tabs.count()):
+                if self.tabs.tabData(row) == board:
+                    self.tabs.blockSignals(True)
+                    self.tabs.setCurrentIndex(row)
+                    self.tabs.blockSignals(False)
+                    break
+        self.board_edit.setText(board)
         self._update_actions()
-        return True
 
     def _connect_clicked(self) -> None:
         self.connect_to(self.board_edit.text().strip())
 
-    def _disconnect_client(self) -> None:
-        if self.session is not None and self.session.recording:
+    def _disconnect_clicked(self) -> None:
+        if self.active_board is not None:
+            self.disconnect_board(self.active_board)
+
+    def disconnect_board(self, board: str) -> bool:
+        entry = self.boards.get(board)
+        if entry is None:
+            return False
+        self._close_session(entry)
+        del self.boards[board]
+        for row in range(self.tabs.count()):
+            if self.tabs.tabData(row) == board:
+                self.tabs.blockSignals(True)
+                self.tabs.removeTab(row)
+                self.tabs.blockSignals(False)
+                break
+        self._notify(f"disconnected {board}")
+        if board == self.active_board:
+            self.active_board = None
+            self._activate_first_board()
+        self._update_actions()
+        return True
+
+    def _activate_first_board(self) -> None:
+        if not self.boards:
+            self.client = None
+            self.session = None
+            self.interpreter = None
+            self.console.set_interpreter(None)
+            self._last_block = None
+            self._names = []
+            self._show_placeholder_trend()
+            self.channels.configure((), (), [])
+            self.numeric.configure((), [])
+            self.setWindowTitle("STM32-DAQ")
+            return
+        for row in range(self.tabs.count()):
+            board = self.tabs.tabData(row)
+            if isinstance(board, str) and board in self.boards:
+                self.tabs.blockSignals(True)
+                self.tabs.setCurrentIndex(row)
+                self.tabs.blockSignals(False)
+                self._select_board(board)
+                return
+
+    def _show_placeholder_trend(self) -> None:
+        if self.trend is self._placeholder_trend:
+            return
+        old = self.splitter.replaceWidget(0, self._placeholder_trend)
+        self._placeholder_trend.show()
+        self.trend = self._placeholder_trend
+        if old is not None and old is not self._placeholder_trend:
+            old.hide()
+            old.setParent(None)
+
+    def _close_session(self, entry: BoardSession) -> None:
+        if entry.session.recording:
             try:
-                self._stop_recording()
-            except SessionError:
-                pass
-        if self.client is not None:
-            # Tell the board to stop before dropping the socket, so it does not
-            # keep streaming into a closed port after the window closes.
-            if self.interpreter is not None and self.interpreter.streaming:
-                try:
-                    self.interpreter.execute("stream stop")
-                except Exception:
-                    pass
-            try:
-                self.client.unsubscribe(self._block_callback)
+                entry.session.stop()
             except Exception:
                 pass
-            self.client.close()
-            self.client = None
+        if entry.interpreter.streaming:
+            try:
+                entry.interpreter.execute("stream stop")
+            except Exception:
+                pass
+        entry.client.close()
+
+    def _disconnect_client(self) -> None:
+        for entry in list(self.boards.values()):
+            self._close_session(entry)
+        self.boards.clear()
+        self.active_board = None
+        self.client = None
         self.session = None
         self.interpreter = None
         self.console.set_interpreter(None)
+        self.tabs.blockSignals(True)
+        while self.tabs.count():
+            self.tabs.removeTab(0)
+        self.tabs.blockSignals(False)
+        self._last_block = None
+        self._names = []
+        self._show_placeholder_trend()
+        self.channels.configure((), (), [])
+        self.numeric.configure((), [])
         self._update_actions()
 
     # -- streaming ---------------------------------------------------------
@@ -438,12 +627,18 @@ class MainWindow(QMainWindow):
 
     # -- timers ------------------------------------------------------------
 
-    def _on_block_gui(self, block) -> None:
-        if self._t0_board is None:
-            self._t0_board = block.timestamp_ms
-        start = (block.timestamp_ms - self._t0_board) / 1000.0
-        self.trend.append_block(start, block)
-        self._last_block = block
+    def _on_block_gui(self, item) -> None:
+        board, block = item
+        entry = self.boards.get(board)
+        if entry is None or entry.trend is None:
+            return
+        if entry.t0_board is None:
+            entry.t0_board = block.timestamp_ms
+        start = (block.timestamp_ms - entry.t0_board) / 1000.0
+        entry.trend.append_block(start, block)
+        entry.last_block = block
+        if board == self.active_board:
+            self._last_block = block
 
     def _tick(self) -> None:
         if self.trend.curve_count and not self.trend.paused:
@@ -502,6 +697,7 @@ class MainWindow(QMainWindow):
         streaming = bool(self.interpreter and self.interpreter.streaming)
         recording = bool(self.session and self.session.recording)
         self.act_connect.setEnabled(not recording)
+        self.act_disconnect.setEnabled(connected)
         self.act_demo.setEnabled(not recording)
         self.act_start.setEnabled(connected and not streaming)
         self.act_stop.setEnabled(streaming)

@@ -172,15 +172,15 @@ LwIP (NO_SYS=1) ──► LAN8742A ──► Ethernet
 Control (UDP 5000):
 
 ```text
-START       -> stream to the sender's IPv4 address on port 5001
+START [<port>] -> stream to the sender's IPv4 address on port 5001, or <port> (1024-65535)
 STOP        -> stop streaming
 STATUS      -> link/stream/tx/skip/channels/rate summary
 HELLO/INFO  -> firmware, rate and one descriptor per channel
 RATE <hz>   -> 10000 | 5000 | 2000 | 1000 (refused while streaming)
 ```
 
-Data (UDP 5001): one 40-frame block per datagram, 28-byte header + 1360-byte
-payload, little-endian, CRC-16/CCITT-FALSE.
+Data (UDP 5001 by default): one 40-frame block per datagram, 28-byte header +
+1360-byte payload, little-endian, CRC-16/CCITT-FALSE.
 
 | Offset | Size | Field |
 |---:|---:|---|
@@ -344,7 +344,8 @@ The intended loop is: edit `App/` → `build.cmd` → `flash.cmd` →
 - Acquisition settings must be changed in `DAQBoard.ioc`/CubeMX and regenerated;
   editing `App/Src/acq.c` no longer changes pins, ranks, DMA or NVIC.
 - SYSCLK is 72 MHz (conservative).
-- The board uses a fixed UDP data port `5001` and a single active destination.
+- A board streams to one destination at a time; the host chooses the UDP data
+  port with `START <port>` (5001 by default).
 - The host application is a v0.1 beta: a full-rate CSV record, no binary log or
   database yet.
 - `STATUS` does not report the board's receive-ring drop counter, so a board-side

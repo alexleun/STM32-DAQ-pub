@@ -365,9 +365,38 @@ static void udp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p,
         cmd[--len] = '\0';
     }
 
-    if (strcasecmp(cmd, "START") == 0)
+    if ((strcasecmp(cmd, "START") == 0) ||
+        (strncasecmp(cmd, "START ", 6u) == 0))
     {
-        if (!Net_IsLinkUp())
+        uint16_t requested = NET_DATA_PORT;
+        bool port_ok = true;
+
+        if (len > 5u)
+        {
+            char *end = NULL;
+            const unsigned long value = strtoul(cmd + 6, &end, 10);
+
+            while ((end != NULL) && ((*end == ' ') || (*end == '\t')))
+            {
+                end++;
+            }
+
+            if ((end == (cmd + 6)) || (end == NULL) || (*end != '\0') ||
+                (value < 1024u) || (value > 65535u))
+            {
+                port_ok = false;
+            }
+            else
+            {
+                requested = (uint16_t)value;
+            }
+        }
+
+        if (!port_ok)
+        {
+            send_reply(addr, port, "ERR PORT");
+        }
+        else if (!Net_IsLinkUp())
         {
             s_start_rejects++;
             send_reply(addr, port, "ERR LINK DOWN");
@@ -375,13 +404,13 @@ static void udp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p,
         else
         {
             memcpy(&s_dest, addr, sizeof(s_dest));
-            s_dest_port = NET_DATA_PORT;
+            s_dest_port = requested;
             s_streaming = true;
 
             char reply[80];
             (void)snprintf(reply, sizeof(reply), "OK START %s:%u",
                            ip4addr_ntoa((const ip4_addr_t *)addr),
-                           (unsigned)NET_DATA_PORT);
+                           (unsigned)requested);
             send_reply(addr, port, reply);
         }
     }
@@ -394,13 +423,14 @@ static void udp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p,
     {
         char reply[160];
         (void)snprintf(reply, sizeof(reply),
-                       "STATUS link=%s stream=%s tx=%lu skip=%lu channels=%u rate=%lu",
+                       "STATUS link=%s stream=%s tx=%lu skip=%lu channels=%u rate=%lu port=%u",
                        Net_IsLinkUp() ? "up" : "down",
                        Net_IsStreaming() ? "on" : "off",
                        (unsigned long)s_tx_packets,
                        (unsigned long)s_skipped,
                        (unsigned)ACQ_CHANNELS,
-                       (unsigned long)Acq_GetRate());
+                       (unsigned long)Acq_GetRate(),
+                       (unsigned)s_dest_port);
         send_reply(addr, port, reply);
     }
     else if ((strcasecmp(cmd, "HELLO") == 0) || (strcasecmp(cmd, "INFO") == 0))

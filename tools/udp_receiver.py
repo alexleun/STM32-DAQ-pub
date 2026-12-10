@@ -105,7 +105,12 @@ def main() -> int:
     else:
         print("device: no HELLO reply, using the built-in layout")
 
-    sock.sendto(b"START\n", board)
+    sock.sendto(
+        b"START\n"
+        if args.data_port == 5001
+        else f"START {args.data_port}\n".encode("ascii"),
+        board,
+    )
 
     # Wait for the control acknowledgement, but tolerate data arriving first.
     deadline = time.monotonic() + 2.0

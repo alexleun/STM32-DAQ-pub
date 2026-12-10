@@ -94,6 +94,13 @@ def test_rate_change_applies_to_packets(sim: Simulator, data_socket: socket.sock
         assert command(control, sim, "STOP") == "OK STOP"
 
 
+def test_invalid_start_port(sim: Simulator) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as control:
+        control.bind(("127.0.0.1", 0))
+        assert command(control, sim, "START 0") == "ERR PORT"
+        assert command(control, sim, "START 70000") == "ERR PORT"
+
+
 def test_unknown_command(sim: Simulator) -> None:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as control:
         control.bind(("127.0.0.1", 0))

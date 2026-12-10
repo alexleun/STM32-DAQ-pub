@@ -115,3 +115,32 @@ def test_dropped_source_is_visible(sim: Simulator) -> None:
         assert not stats.connected
     finally:
         client.close()
+
+
+def test_two_boards_stream_to_two_ports() -> None:
+    sim_a = Simulator(control_port=0, data_port=5001).start()
+    sim_b = Simulator(control_port=0, data_port=5002).start()
+    client_a = DaqClient(
+        "127.0.0.1", control_port=sim_a.control_port, data_port=5001,
+        bind_address="127.0.0.1",
+    )
+    client_b = DaqClient(
+        "127.0.0.1", control_port=sim_b.control_port, data_port=5002,
+        bind_address="127.0.0.1",
+    )
+    try:
+        client_a.connect()
+        client_b.connect()
+        client_a.start()
+        client_b.start()
+        assert wait_for_blocks(client_a, 2)
+        assert wait_for_blocks(client_b, 2)
+        assert client_a.snapshot().packets > 0
+        assert client_b.snapshot().packets > 0
+        assert client_a.snapshot().lost == 0
+        assert client_b.snapshot().lost == 0
+    finally:
+        client_a.close()
+        client_b.close()
+        sim_a.stop()
+        sim_b.stop()

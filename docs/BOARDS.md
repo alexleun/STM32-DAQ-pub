@@ -46,8 +46,14 @@ python tools\udp_receiver.py --board 192.168.1.50 --seconds 5
 python tools\udp_receiver.py --board 192.168.1.51 --seconds 5
 ```
 
-The receiver binds UDP 5001, so run one at a time on a single host (or use
-separate host IPs/ports for simultaneous capture).
+The receiver binds UDP 5001 by default. To capture both boards on one host at
+the same time, give each its own port; the host application does this
+automatically:
+
+```bat
+python tools\udp_receiver.py --board 192.168.1.50 --data-port 5001 --seconds 5
+python tools\udp_receiver.py --board 192.168.1.51 --data-port 5002 --seconds 5
+```
 
 ## MAC addresses
 

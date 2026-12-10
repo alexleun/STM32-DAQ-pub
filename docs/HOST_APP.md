@@ -94,22 +94,25 @@ daq rate --board 192.168.1.51 --hz 5000
 Exit codes: `0` success, `1` board unreachable or data invalid, `2` the window
 was requested but the GUI dependencies are missing. `daq capture` takes the same
 single-owner lock as the window, so a running window and a capture cannot fight
-over UDP 5001.
+over the data ports. To capture a second board to a second folder, give it its
+own port: `daq capture --board 192.168.1.51 --data-port 5002`. Run both captures
+from one process (the window) or one after the other; the lock is process-wide.
 
 ## Window
 
 ![Host application](images/host-app.png)
 
 The window has four parts: the channel list, the trend, the numeric values and
-the console. The toolbar carries the board address, scan/connect, stream control,
-recording and markers; the View and Tools menus control panels and the
-temperature offset.
+the console. A tab above the trend holds one tab per connected board. The
+toolbar carries the board address, scan/connect, stream control, recording and
+markers; the View and Tools menus control panels and the temperature offset.
 
 | Control | Behaviour |
 |---|---|
 | Board address | typed or filled by Scan; remembered between runs |
 | Scan | lists boards answering `HELLO` on the local /24, with firmware, channels and rate |
 | Connect | opens a session and reads the channel table from the board |
+| Disconnect | closes the active board only; other boards keep streaming |
 | Demo | starts the loopback simulator and connects to it (no hardware) |
 | Start / Stop | starts or stops the sample stream |
 | Record | starts a session; the same button stops it and shows the elapsed time and projected size |
@@ -159,6 +162,37 @@ The console at the bottom runs the same commands as the CLI (`help`, `status`,
 `info`, `rate`, `capture`, `mark`, `stop`), so anything you can type in a
 terminal also works in the window.
 
+## Two or more boards
+
+One window can capture several boards at once. Each board gets its own tab, its
+own local UDP data port, its own stream, recording and console history; a board
+that drops does not disturb the others.
+
+1. Give every board a unique address at build time (see
+   [Two-board fleet](../README.md#two-board-fleet)):
+
+   ```bat
+   flash.cmd -BoardIp 192.168.1.50
+   flash.cmd -BoardIp 192.168.1.51 -StlinkSn <SN>
+   ```
+
+   `-StlinkSn` selects the probe when two are attached; `probe.cmd` lists them.
+
+2. Type the first address and press **Connect**, then the second address and
+   **Connect** again. The first board streams to local UDP 5001, the second to
+   5002, and so on up to 5010.
+
+3. Select a tab; **Start**, **Stop**, **Record** and **Marker** apply to that
+   board only. Each tab keeps its own trend history, so switching back shows the
+   last seconds of that board instead of an empty plot.
+
+4. **Disconnect** closes only the active board. **Connect** on a new address adds
+   a tab and keeps the existing ones.
+
+Allow inbound UDP 5001-5010 in Windows Firewall, not just 5001; the network
+dialog produces the range rule. Firmware built before `START <port>` only
+understands port 5001, so it can only be the first board.
+
 Regenerate the screenshot above with the demo board:
 
 ```bat
@@ -197,8 +231,9 @@ On-site checklist:
 1. Connect the board directly with one Ethernet cable; no DHCP is present.
 2. Set the wired adapter to `192.168.1.106/24` (the dialog can generate and run
    the `netsh` command with elevation).
-3. Allow inbound UDP 5001 for the application. If the Windows prompt was
-   dismissed, the dialog shows the exact command to run as administrator.
+3. Allow inbound UDP 5001-5010 for the application. If the Windows prompt was
+   dismissed, the dialog shows the exact command to run as administrator; the
+   range is what lets several boards stream to one host.
 4. Scan; the board appears as `192.168.1.51` (or its configured address).
 5. Connect and Start; the status bar shows `phy=up` and a packet rate.
 

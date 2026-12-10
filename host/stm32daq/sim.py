@@ -122,10 +122,21 @@ class Simulator:
                 hello = True
             else:
                 hello = False
-                if upper == "START":
-                    state.dest = (addr[0], self.data_port)
-                    state.streaming = True
-                    reply = f"OK START {addr[0]}:{self.data_port}"
+                if upper == "START" or upper.startswith("START "):
+                    port = self.data_port
+                    if upper.startswith("START "):
+                        try:
+                            requested = int(command[6:].strip())
+                        except ValueError:
+                            requested = 0
+                        if 1024 <= requested <= 65535:
+                            port = requested
+                        else:
+                            reply = "ERR PORT"
+                    if reply is None:
+                        state.dest = (addr[0], port)
+                        state.streaming = True
+                        reply = f"OK START {addr[0]}:{port}"
                 elif upper == "STOP":
                     state.streaming = False
                     reply = "OK STOP"
@@ -133,7 +144,8 @@ class Simulator:
                     reply = (
                         f"STATUS link=up stream={'on' if state.streaming else 'off'} "
                         f"tx={state.tx_packets} skip=0 channels={self.channels} "
-                        f"rate={state.rate_hz}"
+                        f"rate={state.rate_hz} "
+                        f"port={state.dest[1] if state.dest else self.data_port}"
                     )
                 elif upper.startswith("RATE "):
                     requested = command[5:].strip()

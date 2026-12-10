@@ -102,10 +102,16 @@ def diagnose(
     )
 
 
-def firewall_command(program: str, port: int = p.DATA_PORT) -> str:
+def firewall_command(program: str, *, first: int = p.DATA_PORT, count: int = 10) -> str:
+    """Inbound rule for the whole data-port range.
+
+    One rule for 5001-5010 is simpler than ten rules and covers every board the
+    host can capture from at once.
+    """
+    ports = f"{first}-{first + count - 1}" if count > 1 else str(first)
     return (
         'netsh advfirewall firewall add rule name="STM32-DAQ" dir=in action=allow '
-        f'program="{program}" enable=yes protocol=UDP localport={port}'
+        f'program="{program}" enable=yes protocol=UDP localport={ports}'
     )
 
 

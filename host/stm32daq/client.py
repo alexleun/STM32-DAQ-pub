@@ -138,8 +138,12 @@ class DaqClient:
             ) from exc
         return data.decode("ascii", errors="replace").strip()
 
-    def start(self) -> str:
-        reply = self._request("START")
+    def start(self, data_port: int | None = None) -> str:
+        port = self.data_port if data_port is None else int(data_port)
+        reply = self._request(f"START {port}")
+        if not reply.startswith("OK START") and port == p.DATA_PORT:
+            # Firmware before the optional port only understands plain START.
+            reply = self._request("START")
         if not reply.startswith("OK START"):
             raise DaqError(reply)
         with self._lock:

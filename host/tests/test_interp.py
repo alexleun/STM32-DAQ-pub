@@ -12,6 +12,7 @@ from stm32daq.session import Session
 class StubClient:
     board = "127.0.0.1"
     control_port = 5000
+    data_port = 5001
     device = make_device()
 
     def __init__(self) -> None:
