@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from ..paths import config_path
@@ -16,6 +16,8 @@ class AppConfig:
     capture_root: str = ""
     geometry: str = ""
     window_state: str = ""
+    channel_names: dict[str, str] = field(default_factory=dict)
+    temp_offset_c: float = 0.0
 
 
 def config_file() -> Path:

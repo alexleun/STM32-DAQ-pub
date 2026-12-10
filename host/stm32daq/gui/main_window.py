@@ -11,11 +11,12 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QSplitter,
     QVBoxLayout,
     QWidget,
 )
 
-from .. import __version__
+from .. import __version__, units
 from ..client import ClientStats, DaqClient, DaqError
 from ..interp import Interpreter
 from ..paths import resolve_capture_root
@@ -125,7 +126,15 @@ class MainWindow(QMainWindow):
         self.channels = ChannelPanel()
         self.numeric = NumericPanel()
         self.console = ConsolePane()
-        self.setCentralWidget(self.trend)
+
+        splitter = QSplitter(Qt.Vertical)
+        splitter.addWidget(self.trend)
+        splitter.addWidget(self.console)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 0)
+        splitter.setSizes([560, 180])
+        self.setCentralWidget(splitter)
+        self.splitter = splitter
 
         channels_dock = QDockWidget("Channels", self)
         channels_dock.setObjectName("channels-dock")
@@ -135,15 +144,30 @@ class MainWindow(QMainWindow):
         numeric_dock = QDockWidget("Values", self)
         numeric_dock.setObjectName("numeric-dock")
         numeric_dock.setWidget(self.numeric)
+        numeric_dock.setMaximumWidth(280)
         self.addDockWidget(Qt.RightDockWidgetArea, numeric_dock)
 
-        console_dock = QDockWidget("Console", self)
-        console_dock.setObjectName("console-dock")
-        console_dock.setWidget(self.console)
-        console_dock.setMinimumHeight(150)
-        self.addDockWidget(Qt.BottomDockWidgetArea, console_dock)
+        self.channels_dock = channels_dock
+        self.numeric_dock = numeric_dock
+        self.resizeDocks([channels_dock, numeric_dock], [220, 220], Qt.Horizontal)
+
+        # Closing a dock with [x] must be reversible.
+        view_menu = self.menuBar().addMenu("&View")
+        for dock in (channels_dock, numeric_dock):
+            view_menu.addAction(dock.toggleViewAction())
+        self.act_console = QAction("Console", self)
+        self.act_console.setCheckable(True)
+        self.act_console.setChecked(True)
+        self.act_console.toggled.connect(self.console.setVisible)
+        view_menu.addAction(self.act_console)
+
+        tools_menu = self.menuBar().addMenu("&Tools")
+        self.act_temp_offset = QAction("Temperature offset...", self)
+        self.act_temp_offset.triggered.connect(self._set_temp_offset)
+        tools_menu.addAction(self.act_temp_offset)
 
         self.channels.visibility_changed.connect(self.trend.set_visible)
+        self.channels.rename_requested.connect(self._rename_channel)
 
         toolbar = self.addToolBar("Main")
         toolbar.setObjectName("main-toolbar")
@@ -167,6 +191,7 @@ class MainWindow(QMainWindow):
         self.act_record.triggered.connect(self._record_clicked)
         self.act_mark = QAction("Marker", self)
         self.act_mark.triggered.connect(self._mark_clicked)
+        self.act_mark.setToolTip("Add a marker line to the current recording")
         self.act_pause = QAction("Pause", self)
         self.act_pause.setCheckable(True)
         self.act_pause.toggled.connect(self.trend.set_paused)
@@ -237,6 +262,8 @@ class MainWindow(QMainWindow):
         self.trend.configure(device.names)
         self.channels.configure(device.names, device.units, scales)
         self.numeric.configure(device.names, scales)
+        for index in range(len(self._names)):
+            self._apply_channel_name(index)
         self._last_block = None
         self._t0_board = None
         self.setWindowTitle(f"STM32-DAQ - {device.board}")
@@ -405,8 +432,15 @@ class MainWindow(QMainWindow):
             last_frame = self._last_block.values[-1]
             if self._vref_index is not None:
                 self._labels["vref"].setText(f"vref={last_frame[self._vref_index]}")
-            if self._temp_index is not None:
-                self._labels["temp"].setText(f"temp={last_frame[self._temp_index]}")
+            if self._vref_index is not None and self._temp_index is not None:
+                vdda = units.vdda_from_vref(last_frame[self._vref_index])
+                temp_c = units.temperature_c(
+                    last_frame[self._temp_index], vdda, self.config.temp_offset_c
+                )
+                text = f"{temp_c:.1f} °C"
+                self.channels.set_value_text(self._temp_index, text)
+                self.numeric.set_value_text(self._temp_index, text)
+                self._labels["temp"].setText(f"temp={temp_c:.1f}C")
         if self.client is not None:
             self._apply_stats(self.client.snapshot())
         self._update_rec_label()
@@ -456,6 +490,55 @@ class MainWindow(QMainWindow):
         self.act_record.setEnabled(connected)
         self.act_record.setText("Stop REC" if recording else "Record")
         self.act_mark.setEnabled(recording)
+        self.act_mark.setToolTip(
+            "Add a marker to the current recording"
+            if recording
+            else "Start a recording first; markers are written to events.log"
+        )
+
+    def _rename_channel(self, row: int) -> None:
+        from PySide6.QtWidgets import QInputDialog
+
+        if not 0 <= row < len(self._names):
+            return
+        canonical = self._names[row]
+        current = self.config.channel_names.get(canonical, canonical)
+        text, accepted = QInputDialog.getText(
+            self, "Channel name", f"Display name for {canonical}:", text=current
+        )
+        if not accepted:
+            return
+        alias = text.strip()
+        if alias and alias != canonical:
+            self.config.channel_names[canonical] = alias
+        else:
+            self.config.channel_names.pop(canonical, None)
+        self._apply_channel_name(row)
+
+    def _apply_channel_name(self, row: int) -> None:
+        if not 0 <= row < len(self._names):
+            return
+        canonical = self._names[row]
+        alias = self.config.channel_names.get(canonical, canonical)
+        self.channels.set_display_name(row, alias)
+        self.numeric.set_name(row, alias)
+        self.trend.set_name(row, alias)
+
+    def _set_temp_offset(self) -> None:
+        from PySide6.QtWidgets import QInputDialog
+
+        value, accepted = QInputDialog.getDouble(
+            self,
+            "Temperature offset",
+            "Offset added to the die temperature (deg C):",
+            self.config.temp_offset_c,
+            -20.0,
+            20.0,
+            1,
+        )
+        if accepted:
+            self.config.temp_offset_c = value
+            self._notify(f"temperature offset {value:+.1f} C")
 
     # -- helpers -----------------------------------------------------------
 

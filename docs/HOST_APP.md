@@ -102,7 +102,8 @@ over UDP 5001.
 
 The window has four parts: the channel list, the trend, the numeric values and
 the console. The toolbar carries the board address, scan/connect, stream control,
-recording and markers.
+recording and markers; the View and Tools menus control panels and the
+temperature offset.
 
 | Control | Behaviour |
 |---|---|
@@ -112,8 +113,11 @@ recording and markers.
 | Demo | starts the loopback simulator and connects to it (no hardware) |
 | Start / Stop | starts or stops the sample stream |
 | Record | starts a session; the same button stops it and shows the elapsed time and projected size |
-| Marker | writes a free-text marker into `events.log` with its capture-relative time |
+| Marker | enabled while recording; writes a free-text marker into `events.log` with its capture-relative time |
 | Pause | freezes the trend; acquisition and recording continue |
+| Channel name | double-click a name to set a display label (see below) |
+| View menu | shows or restores the channel list, value panel and console |
+| Tools → Temperature offset | trims the internal temperature readout |
 
 The trend draws the last 5 s with per-pixel min/max downsampling, so short
 transients are not lost. The mouse wheel zooms, dragging pans, and the cursor
@@ -122,6 +126,21 @@ fixed at 0-4095 counts (12-bit full scale) so the display does not rescale on
 every frame; zoom it manually for a closer look. Clearing a channel in the list
 hides it from the trend and the numeric panel only; the stream and any recording
 are unchanged.
+
+**Channel labels** are display-only: double-click a channel name, enter e.g.
+`Pump inlet`, and the label replaces the name in the list, the value panel and
+the trend legend. Labels are saved per canonical channel and restored on the next
+connection. The CSV and `meta.json` still use `A0…A14`, so captures remain
+comparable across sessions.
+
+**Temperature** is shown in °C, derived from the internal sensor count and a
+VDDA estimate from VREFINT (`0.76 V at 25 °C`, `2.5 mV/°C`). The die sensor is
+uncalibrated; `Tools → Temperature offset` adds a constant trim after you compare
+it with a reference thermometer. The offset is saved in the config.
+
+Closing a panel with its `[x]` only hides it; the **View** menu brings back
+Channels, Values and Console. The console is a splitter pane at the bottom, so
+its size is adjustable and it spans the full window width.
 
 The console at the bottom runs the same commands as the CLI (`help`, `status`,
 `info`, `rate`, `capture`, `mark`, `stop`), so anything you can type in a
@@ -184,6 +203,8 @@ answered but no data (firewall), and no host adapter on the board's subnet
 | `skip` | the board's own transmit-skip counter from `STATUS` |
 | `rate` | sample rate reported in the packet header |
 | `phy` | link state reported by the board (`up`/`down`) |
+| `vref` | VREFINT raw count, used for the VDDA and temperature estimate |
+| `temp` | internal die temperature in °C (see the offset above) |
 | `rec` | recording state, elapsed time and projected size |
 
 Known limitation: the firmware does not report its receive-ring drop counter

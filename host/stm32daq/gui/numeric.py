@@ -1,19 +1,17 @@
-"""Numeric panel: big, readable current values for every channel."""
+"""Numeric panel: one compact row per channel."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QGridLayout, QLabel, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 
 class NumericPanel(QWidget):
-    def __init__(self, parent=None, *, columns: int = 3) -> None:
+    def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self._columns = columns
-        self._layout = QGridLayout(self)
-        self._layout.setContentsMargins(8, 8, 8, 8)
-        self._layout.setHorizontalSpacing(18)
-        self._layout.setVerticalSpacing(10)
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(8, 6, 8, 6)
+        self._layout.setSpacing(1)
         self._names: list[str] = []
         self._scales: list[int] = []
         self._value_labels: list[QLabel] = []
@@ -35,28 +33,36 @@ class NumericPanel(QWidget):
         self._value_labels = []
         self._name_labels = []
 
+        name_font = QFont()
+        name_font.setPointSize(9)
+        value_font = QFont("Consolas")
+        value_font.setPointSize(10)
+        value_font.setBold(True)
+
         for index, name in enumerate(self._names):
-            row, column = divmod(index, self._columns)
-            block = QWidget(self)
-            inner = QGridLayout(block)
-            inner.setContentsMargins(0, 0, 0, 0)
-            inner.setSpacing(0)
+            row = QWidget(self)
+            line = QHBoxLayout(row)
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(4)
 
             label = QLabel(name)
-            label.setStyleSheet("color: #555; font-size: 10pt;")
+            label.setFont(name_font)
+            label.setStyleSheet("color: #555;")
+
             value = QLabel("-")
-            font = QFont("Consolas")
-            font.setPointSize(16)
-            font.setBold(True)
-            value.setFont(font)
+            value.setFont(value_font)
+            value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             value.setTextInteractionFlags(Qt.TextSelectableByMouse)
 
-            inner.addWidget(label, 0, 0)
-            inner.addWidget(value, 1, 0)
-            self._layout.addWidget(block, row, column)
+            line.addWidget(label)
+            line.addStretch(1)
+            line.addWidget(value)
+            self._layout.addWidget(row)
 
             self._name_labels.append(label)
             self._value_labels.append(value)
+
+        self._layout.addStretch(1)
 
     def set_values(self, values: list[int]) -> None:
         if len(values) != len(self._value_labels):
@@ -67,6 +73,14 @@ class NumericPanel(QWidget):
                 self._value_labels[index].setText(f"{raw * scale / 1e6:.3f} V")
             else:
                 self._value_labels[index].setText(str(raw))
+
+    def set_value_text(self, index: int, text: str) -> None:
+        if 0 <= index < len(self._value_labels):
+            self._value_labels[index].setText(text)
+
+    def set_name(self, index: int, name: str) -> None:
+        if 0 <= index < len(self._name_labels):
+            self._name_labels[index].setText(name)
 
     def value_text(self, index: int) -> str:
         return self._value_labels[index].text()

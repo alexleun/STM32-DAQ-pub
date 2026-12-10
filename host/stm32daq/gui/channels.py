@@ -10,6 +10,7 @@ from .trend import COLORS
 
 class ChannelPanel(QTableWidget):
     visibility_changed = Signal(int, bool)
+    rename_requested = Signal(int)
 
     def __init__(self, parent=None) -> None:
         super().__init__(0, 4, parent)
@@ -29,6 +30,7 @@ class ChannelPanel(QTableWidget):
         self._scales: list[int] = []
         self._building = False
         self.itemChanged.connect(self._on_item_changed)
+        self.cellDoubleClicked.connect(self._on_double_click)
 
     def configure(
         self,
@@ -55,6 +57,7 @@ class ChannelPanel(QTableWidget):
             self.setItem(row, 1, swatch)
 
             label = QTableWidgetItem(name)
+            label.setToolTip("Double-click to give this channel a display name")
             self.setItem(row, 2, label)
 
             value = QTableWidgetItem("-")
@@ -86,6 +89,20 @@ class ChannelPanel(QTableWidget):
         item = self.item(row, 0)
         if item is not None:
             item.setCheckState(Qt.Checked if visible else Qt.Unchecked)
+
+    def set_display_name(self, row: int, name: str) -> None:
+        item = self.item(row, 2)
+        if item is not None:
+            item.setText(name)
+
+    def set_value_text(self, row: int, text: str) -> None:
+        item = self.item(row, 3)
+        if item is not None:
+            item.setText(text)
+
+    def _on_double_click(self, row: int, column: int) -> None:
+        if column == 2 and 0 <= row < len(self._names):
+            self.rename_requested.emit(row)
 
     def _on_item_changed(self, item: QTableWidgetItem) -> None:
         if self._building or item.column() != 0:

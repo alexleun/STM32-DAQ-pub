@@ -11,10 +11,15 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 COLORS = [
-    "#1f77b4", "#d62728", "#2ca02c", "#ff7f0e", "#9467bd", "#8c564b",
-    "#17becf", "#e377c2", "#bcbd22", "#7f7f7f", "#aec7e8", "#ff9896",
-    "#98df8a", "#ffbb78", "#c5b0d5", "#c49c94", "#f7b6d2",
+    "#4fc3f7", "#ff6b6b", "#69db7c", "#ffa94d", "#b197fc", "#f783ac",
+    "#ffd43b", "#74c0fc", "#63e6be", "#e599f7", "#ffec99", "#a9e34b",
+    "#ff8787", "#8ce99a", "#d0bfff", "#ffc078", "#99e9f2",
 ]
+
+# Dark instrument-style plot so thin traces stay readable.
+PLOT_BG = "#0f141a"
+PLOT_FG = "#c9d1d9"
+PLOT_GRID = "#8b98a5"
 
 
 class TrendBuffer:
@@ -72,22 +77,22 @@ class TrendWidget(QWidget):
         self._visible: list[bool] = []
         self._paused = False
         self._follow = True
+        self._legend = None
 
         self.plot = pg.PlotWidget()
-        self.plot.setBackground("w")
-        self.plot.showGrid(x=True, y=True, alpha=0.25)
-        self.plot.setLabel("bottom", "time", units="s")
-        self.plot.setLabel("left", "counts")
+        self._apply_theme()
         # 12-bit counts: a fixed 0..4095 scale is correct and much cheaper to
         # draw than auto-ranging 17 curves on every frame.
         self.plot.setYRange(0, 4095, padding=0)
         self.plot.getViewBox().enableAutoRange(axis="y", enable=False)
-        self.plot.addLegend(offset=(10, 10))
+        self._add_legend()
 
-        self._cursor_line = pg.InfiniteLine(angle=90, movable=False, pen=pg.mkPen("#555", width=1))
+        self._cursor_line = pg.InfiniteLine(
+            angle=90, movable=False, pen=pg.mkPen("#9aa4ad", width=1)
+        )
         self.plot.addItem(self._cursor_line, ignoreBounds=True)
         self._cursor_label = QLabel("cursor: -")
-        self._cursor_label.setStyleSheet("color: #444;")
+        self._cursor_label.setStyleSheet(f"color: {PLOT_FG};")
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -97,14 +102,35 @@ class TrendWidget(QWidget):
         self.plot.scene().sigMouseMoved.connect(self._on_mouse_moved)
         self.plot.getViewBox().sigRangeChangedManually.connect(self._on_manual_range)
 
+    def _apply_theme(self) -> None:
+        self.plot.setBackground(PLOT_BG)
+        self.plot.showGrid(x=True, y=True, alpha=0.18)
+        self.plot.setLabel("bottom", "time", units="s", color=PLOT_FG)
+        self.plot.setLabel("left", "counts", color=PLOT_FG)
+        for axis_name in ("left", "bottom"):
+            axis = self.plot.getAxis(axis_name)
+            axis.setPen(pg.mkPen(PLOT_GRID))
+            axis.setTextPen(pg.mkPen(PLOT_FG))
+
+    def _add_legend(self) -> None:
+        legend = self.plot.addLegend(offset=(10, 10))
+        if hasattr(legend, "setLabelTextColor"):
+            legend.setLabelTextColor(PLOT_FG)
+        legend.setBrush(pg.mkBrush(15, 20, 26, 210))
+        legend.setPen(pg.mkPen(PLOT_GRID))
+        self._legend = legend
+
     # -- configuration -----------------------------------------------------
 
     def configure(self, names: tuple[str, ...] | list[str], capacity: int | None = None) -> None:
         self.plot.clear()
+        self._apply_theme()
         self.plot.setYRange(0, 4095, padding=0)
         self.plot.getViewBox().enableAutoRange(axis="y", enable=False)
-        self.plot.addLegend(offset=(10, 10))
-        self._cursor_line = pg.InfiniteLine(angle=90, movable=False, pen=pg.mkPen("#555", width=1))
+        self._add_legend()
+        self._cursor_line = pg.InfiniteLine(
+            angle=90, movable=False, pen=pg.mkPen("#9aa4ad", width=1)
+        )
         self.plot.addItem(self._cursor_line, ignoreBounds=True)
         self._names = list(names)
         self._curves = []
@@ -121,7 +147,7 @@ class TrendWidget(QWidget):
                 [],
                 [],
                 name=name,
-                pen=pg.mkPen(COLORS[index % len(COLORS)], width=1),
+                pen=pg.mkPen(COLORS[index % len(COLORS)], width=1.5),
             )
             curve.setDownsampling(auto=True, method="peak")
             curve.setClipToView(True)
@@ -156,6 +182,16 @@ class TrendWidget(QWidget):
             self._visible[index] = visible
             if not visible and index < len(self._curves):
                 self._curves[index].setData([], [])
+
+    def set_name(self, index: int, name: str) -> None:
+        if not 0 <= index < len(self._names):
+            return
+        self._names[index] = name
+        legend = self._legend
+        if legend is not None and index < len(self._curves):
+            label = legend.getLabel(self._curves[index])
+            if label is not None:
+                label.setText(name)
 
     def is_visible(self, index: int) -> bool:
         return bool(self._visible[index]) if 0 <= index < len(self._visible) else False

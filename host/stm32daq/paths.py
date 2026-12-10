@@ -36,7 +36,8 @@ def log_dir() -> Path:
 
 
 def lock_path() -> Path:
-    return appdata_dir() / "capture.lock"
+    override = os.environ.get("STM32DAQ_LOCK")
+    return Path(override) if override else appdata_dir() / "capture.lock"
 
 
 def default_capture_root() -> Path:

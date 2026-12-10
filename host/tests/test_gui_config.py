@@ -4,13 +4,21 @@ from stm32daq.gui.config import AppConfig, config_file, load, save
 
 
 def test_config_round_trip(tmp_path) -> None:
-    config = AppConfig(board="192.168.1.51", operator="alex", capture_root=str(tmp_path))
+    config = AppConfig(
+        board="192.168.1.51",
+        operator="alex",
+        capture_root=str(tmp_path),
+        channel_names={"A0": "Pump inlet", "A1": "Bearing"},
+        temp_offset_c=1.5,
+    )
     save(config)
 
     loaded = load()
     assert loaded.board == "192.168.1.51"
     assert loaded.operator == "alex"
     assert loaded.capture_root == str(tmp_path)
+    assert loaded.channel_names == {"A0": "Pump inlet", "A1": "Bearing"}
+    assert loaded.temp_offset_c == 1.5
 
 
 def test_missing_config_uses_defaults(tmp_path) -> None:

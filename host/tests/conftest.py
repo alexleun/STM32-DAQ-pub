@@ -10,6 +10,7 @@ import pytest
 @pytest.fixture(autouse=True)
 def isolated_config(tmp_path, monkeypatch):
     monkeypatch.setenv("STM32DAQ_CONFIG", str(tmp_path / "config.json"))
+    monkeypatch.setenv("STM32DAQ_LOCK", str(tmp_path / "capture.lock"))
 
 
 @pytest.fixture(scope="session")

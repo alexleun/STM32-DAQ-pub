@@ -64,7 +64,8 @@ def test_demo_streams_and_updates_dashboard(window: MainWindow, qapp) -> None:
     assert window._labels["rate"].text() == "rate=10000"
     assert window._labels["vref"].text().startswith("vref=")
     assert window._labels["vref"].text() != "vref=-"
-    assert window._labels["temp"].text() != "temp=-"
+    assert window._labels["temp"].text().endswith("C")
+    assert window.numeric.value_text(16).endswith("°C")
 
 
 def test_invalid_packets_raise_a_visible_warning(window: MainWindow) -> None:
@@ -154,6 +155,27 @@ def test_recording_and_marker_produce_a_session(window: MainWindow, qapp) -> Non
 
     events = (folder / "events.log").read_text(encoding="utf-8")
     assert "mark valve opened" in events
+
+
+def test_channel_alias_applies_to_all_views(window: MainWindow, qapp) -> None:
+    assert window.start_demo()
+    window.config.channel_names["A0"] = "Pump inlet"
+    window._apply_channel_name(0)
+
+    assert window.channels.item(0, 2).text() == "Pump inlet"
+    assert window.numeric._name_labels[0].text() == "Pump inlet"
+    assert window.trend._names[0] == "Pump inlet"
+
+
+def test_sidebar_can_be_restored_after_closing(window: MainWindow, qapp) -> None:
+    window.show()
+    window.numeric_dock.close()
+    qapp.processEvents()
+    assert not window.numeric_dock.isVisible()
+
+    window.numeric_dock.toggleViewAction().trigger()
+    qapp.processEvents()
+    assert window.numeric_dock.isVisible()
 
 
 def test_record_action_is_disabled_before_connect(qapp) -> None:
