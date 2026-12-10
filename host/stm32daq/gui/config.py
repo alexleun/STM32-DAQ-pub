@@ -18,6 +18,9 @@ class AppConfig:
     window_state: str = ""
     channel_names: dict[str, str] = field(default_factory=dict)
     temp_offset_c: float = 0.0
+    channel_formats: dict[str, dict] = field(default_factory=dict)
+    channel_visible: dict[str, bool] = field(default_factory=dict)
+    splitter_sizes: list[int] = field(default_factory=list)
 
 
 def config_file() -> Path:

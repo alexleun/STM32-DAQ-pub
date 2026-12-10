@@ -10,6 +10,9 @@ def test_config_round_trip(tmp_path) -> None:
         capture_root=str(tmp_path),
         channel_names={"A0": "Pump inlet", "A1": "Bearing"},
         temp_offset_c=1.5,
+        channel_formats={"A0": {"scale": 0.0061, "offset": -2.0, "unit": "bar", "decimals": 2}},
+        channel_visible={"A2": False},
+        splitter_sizes=[500, 160],
     )
     save(config)
 
@@ -19,6 +22,9 @@ def test_config_round_trip(tmp_path) -> None:
     assert loaded.capture_root == str(tmp_path)
     assert loaded.channel_names == {"A0": "Pump inlet", "A1": "Bearing"}
     assert loaded.temp_offset_c == 1.5
+    assert loaded.channel_formats["A0"]["unit"] == "bar"
+    assert loaded.channel_visible == {"A2": False}
+    assert loaded.splitter_sizes == [500, 160]
 
 
 def test_missing_config_uses_defaults(tmp_path) -> None:

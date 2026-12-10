@@ -27,6 +27,7 @@ from .config import AppConfig, load as load_config, save as save_config
 from .console import ConsolePane
 from .netcheckdialog import NetworkDialog
 from .numeric import NumericPanel
+from .scaling import ChannelScalingDialog
 from .trend import TrendWidget
 
 
@@ -92,6 +93,9 @@ class MainWindow(QMainWindow):
         self._names: list[str] = []
         self._vref_index: int | None = None
         self._temp_index: int | None = None
+        self._defaults: dict[str, units.ChannelFormat] = {}
+        self._overrides: dict[str, units.ChannelFormat] = {}
+        self._console_last: list[int] | None = None
 
         self._bridge = _Bridge()
         self._block_callback = self._bridge.block.emit
@@ -102,6 +106,8 @@ class MainWindow(QMainWindow):
             self.restoreGeometry(QByteArray.fromBase64(self.config.geometry.encode()))
         if self.config.window_state:
             self.restoreState(QByteArray.fromBase64(self.config.window_state.encode()))
+        if self.config.splitter_sizes:
+            self.splitter.setSizes(self.config.splitter_sizes)
 
         self._ui_timer = QTimer(self)
         self._ui_timer.setInterval(200)
@@ -158,15 +164,22 @@ class MainWindow(QMainWindow):
         self.act_console = QAction("Console", self)
         self.act_console.setCheckable(True)
         self.act_console.setChecked(True)
-        self.act_console.toggled.connect(self.console.setVisible)
+        self.act_console.toggled.connect(self._toggle_console)
         view_menu.addAction(self.act_console)
+        view_menu.addSeparator()
+        self.act_show_all = QAction("Show all channels", self)
+        self.act_show_all.triggered.connect(self._show_all_channels)
+        view_menu.addAction(self.act_show_all)
 
         tools_menu = self.menuBar().addMenu("&Tools")
+        self.act_scaling = QAction("Channel scaling...", self)
+        self.act_scaling.triggered.connect(self._open_scaling)
+        tools_menu.addAction(self.act_scaling)
         self.act_temp_offset = QAction("Temperature offset...", self)
         self.act_temp_offset.triggered.connect(self._set_temp_offset)
         tools_menu.addAction(self.act_temp_offset)
 
-        self.channels.visibility_changed.connect(self.trend.set_visible)
+        self.channels.visibility_changed.connect(self._on_visibility)
         self.channels.rename_requested.connect(self._rename_channel)
 
         toolbar = self.addToolBar("Main")
@@ -259,11 +272,21 @@ class MainWindow(QMainWindow):
         self._names = list(device.names)
         self._vref_index = self._names.index("VREF") if "VREF" in self._names else None
         self._temp_index = self._names.index("TEMP") if "TEMP" in self._names else None
+        self._defaults = {
+            name: units.default_format(desc.scale_uv, desc.unit)
+            for name, desc in zip(device.names, device.descriptors)
+        }
+        self._overrides = {}
+        for name, data in self.config.channel_formats.items():
+            fmt = units.format_from_dict(data)
+            if fmt is not None and name in self._defaults:
+                self._overrides[name] = fmt
         self.trend.configure(device.names)
         self.channels.configure(device.names, device.units, scales)
         self.numeric.configure(device.names, scales)
         for index in range(len(self._names)):
             self._apply_channel_name(index)
+        self._apply_visibility()
         self._last_block = None
         self._t0_board = None
         self.setWindowTitle(f"STM32-DAQ - {device.board}")
@@ -426,21 +449,16 @@ class MainWindow(QMainWindow):
         if self.trend.curve_count and not self.trend.paused:
             self.trend.redraw()
         if self._last_block is not None:
-            values = self.trend.latest_values()
-            self.channels.set_values(values)
-            self.numeric.set_values(values)
-            last_frame = self._last_block.values[-1]
+            frame = self._last_block.values[-1]
+            for index, raw in enumerate(frame):
+                text = self._format_text(index, raw, frame)
+                self.channels.set_value_text(index, text)
+                self.numeric.set_value_text(index, text)
             if self._vref_index is not None:
-                self._labels["vref"].setText(f"vref={last_frame[self._vref_index]}")
-            if self._vref_index is not None and self._temp_index is not None:
-                vdda = units.vdda_from_vref(last_frame[self._vref_index])
-                temp_c = units.temperature_c(
-                    last_frame[self._temp_index], vdda, self.config.temp_offset_c
-                )
-                text = f"{temp_c:.1f} °C"
-                self.channels.set_value_text(self._temp_index, text)
-                self.numeric.set_value_text(self._temp_index, text)
-                self._labels["temp"].setText(f"temp={temp_c:.1f}C")
+                self._labels["vref"].setText(f"vref={frame[self._vref_index]}")
+            if self._temp_index is not None:
+                temp_text = self._format_text(self._temp_index, frame[self._temp_index], frame)
+                self._labels["temp"].setText(f"temp={temp_text.replace(' ', '')}")
         if self.client is not None:
             self._apply_stats(self.client.snapshot())
         self._update_rec_label()
@@ -540,6 +558,62 @@ class MainWindow(QMainWindow):
             self.config.temp_offset_c = value
             self._notify(f"temperature offset {value:+.1f} C")
 
+    def _format_text(self, index: int, raw: int, frame=None) -> str:
+        canonical = self._names[index] if 0 <= index < len(self._names) else ""
+        fmt = self._overrides.get(canonical)
+        if fmt is not None:
+            return fmt.text(raw)
+        if canonical == "TEMP" and frame is not None and self._vref_index is not None:
+            vdda = units.vdda_from_vref(frame[self._vref_index])
+            value = units.temperature_c(raw, vdda, self.config.temp_offset_c)
+            return f"{value:.1f} °C"
+        default = self._defaults.get(canonical)
+        return default.text(raw) if default is not None else str(raw)
+
+    def _open_scaling(self) -> None:
+        if not self._names:
+            self._notify("Connect to a board first")
+            return
+        dialog = ChannelScalingDialog(
+            self._names, self._overrides, self._defaults, self
+        )
+        if dialog.exec() != QDialog.Accepted:
+            return
+        self._overrides = dialog.result_formats()
+        self.config.channel_formats = {
+            name: units.format_to_dict(fmt) for name, fmt in self._overrides.items()
+        }
+        self._notify(f"channel scaling updated for {len(self._overrides)} channel(s)")
+
+    def _on_visibility(self, row: int, visible: bool) -> None:
+        self.trend.set_visible(row, visible)
+        if 0 <= row < len(self._names):
+            self.config.channel_visible[self._names[row]] = visible
+
+    def _apply_visibility(self) -> None:
+        for row, name in enumerate(self._names):
+            visible = self.config.channel_visible.get(name, True)
+            self.channels.set_visible(row, visible)
+            self.trend.set_visible(row, visible)
+
+    def _show_all_channels(self) -> None:
+        for row in range(len(self._names)):
+            self.channels.set_visible(row, True)
+            self.trend.set_visible(row, True)
+        self.config.channel_visible.clear()
+        self._notify("all channels visible")
+
+    def _toggle_console(self, visible: bool) -> None:
+        if visible:
+            self.console.setVisible(True)
+            if self._console_last:
+                self.splitter.setSizes(self._console_last)
+        else:
+            sizes = self.splitter.sizes()
+            if len(sizes) == 2 and sizes[1] > 0:
+                self._console_last = sizes
+            self.console.setVisible(False)
+
     # -- helpers -----------------------------------------------------------
 
     def _notify(self, text: str) -> None:
@@ -550,6 +624,11 @@ class MainWindow(QMainWindow):
         self.config.board = self.board_edit.text().strip() or self.config.board
         self.config.geometry = bytes(self.saveGeometry().toBase64()).decode("ascii")
         self.config.window_state = bytes(self.saveState().toBase64()).decode("ascii")
+        sizes = self.splitter.sizes()
+        if self.console.isVisible() and len(sizes) == 2 and sizes[1] > 0:
+            self.config.splitter_sizes = list(sizes)
+        elif self._console_last:
+            self.config.splitter_sizes = list(self._console_last)
         save_config(self.config)
 
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt naming)

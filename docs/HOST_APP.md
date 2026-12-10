@@ -117,15 +117,18 @@ temperature offset.
 | Pause | freezes the trend; acquisition and recording continue |
 | Channel name | double-click a name to set a display label (see below) |
 | View menu | shows or restores the channel list, value panel and console |
+| View → Show all channels | makes every hidden channel visible again |
+| Tools → Channel scaling | per-channel scale, offset, unit and decimals |
 | Tools → Temperature offset | trims the internal temperature readout |
 
 The trend draws the last 5 s with per-pixel min/max downsampling, so short
 transients are not lost. The mouse wheel zooms, dragging pans, and the cursor
 line reports the nearest sample of the first visible channel. The Y axis is
 fixed at 0-4095 counts (12-bit full scale) so the display does not rescale on
-every frame; zoom it manually for a closer look. Clearing a channel in the list
-hides it from the trend and the numeric panel only; the stream and any recording
-are unchanged.
+every frame; zoom it manually for a closer look. Unchecking a channel hides it
+from the trend and the value panel only; the stream and any recording are
+unchanged, and the choice is remembered for the next connection. **View → Show
+all channels** clears the hidden set.
 
 **Channel labels** are display-only: double-click a channel name, enter e.g.
 `Pump inlet`, and the label replaces the name in the list, the value panel and
@@ -133,14 +136,24 @@ the trend legend. Labels are saved per canonical channel and restored on the nex
 connection. The CSV and `meta.json` still use `A0…A14`, so captures remain
 comparable across sessions.
 
+**Channel scaling** turns a raw count into engineering units with a linear
+conversion: `value = raw × scale + offset`. Open `Tools → Channel scaling`, then
+edit scale (units per count), offset, unit and decimals per channel; `Default`
+restores the board's nominal `811 µV/count` scale. For example a 4-20 mA sensor
+on a 250 Ω shunt (0.040 counts/mA) is `scale = 0.040`, `offset = 4`, unit `mA`.
+The conversion applies to the channel list and value panel and is saved per
+canonical channel. The trend stays in ADC counts because channels may carry
+different units, and captures remain raw counts.
+
 **Temperature** is shown in °C, derived from the internal sensor count and a
 VDDA estimate from VREFINT (`0.76 V at 25 °C`, `2.5 mV/°C`). The die sensor is
 uncalibrated; `Tools → Temperature offset` adds a constant trim after you compare
 it with a reference thermometer. The offset is saved in the config.
 
 Closing a panel with its `[x]` only hides it; the **View** menu brings back
-Channels, Values and Console. The console is a splitter pane at the bottom, so
-its size is adjustable and it spans the full window width.
+Channels, Values and Console. The console is a splitter pane at the bottom: drag
+its divider to resize, and the chosen height is saved. Hiding it from View
+restores the previous height.
 
 The console at the bottom runs the same commands as the CLI (`help`, `status`,
 `info`, `rate`, `capture`, `mark`, `stop`), so anything you can type in a

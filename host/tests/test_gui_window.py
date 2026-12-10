@@ -167,6 +167,70 @@ def test_channel_alias_applies_to_all_views(window: MainWindow, qapp) -> None:
     assert window.trend._names[0] == "Pump inlet"
 
 
+def test_custom_channel_format_is_applied(window: MainWindow, qapp) -> None:
+    window.config.channel_formats["A0"] = {
+        "scale": 0.01,
+        "offset": 0.0,
+        "unit": "bar",
+        "decimals": 2,
+    }
+    assert window.start_demo()
+    assert window.start_stream()
+    pump(qapp, 1.0)
+
+    assert window._format_text(0, 1000) == "10.00 bar"
+    assert window.channels.item(0, 3).text().endswith(" bar")
+    assert window.numeric.value_text(0).endswith(" bar")
+
+
+def test_scaling_action_persists(window: MainWindow, qapp, monkeypatch) -> None:
+    from PySide6.QtWidgets import QDialog
+
+    from stm32daq.gui import main_window as mw
+    from stm32daq.units import ChannelFormat
+
+    assert window.start_demo()
+
+    class FakeDialog:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def exec(self) -> int:
+            return QDialog.Accepted
+
+        def result_formats(self) -> dict:
+            return {"A0": ChannelFormat(0.01, 0.0, "bar", 2)}
+
+    monkeypatch.setattr(mw, "ChannelScalingDialog", FakeDialog)
+    window._open_scaling()
+
+    assert window.config.channel_formats["A0"]["unit"] == "bar"
+    assert window._format_text(0, 1000) == "10.00 bar"
+
+
+def test_hidden_channel_is_restored(window: MainWindow, qapp) -> None:
+    window.config.channel_visible["A0"] = False
+    assert window.start_demo()
+
+    assert not window.channels.is_visible(0)
+    assert not window.trend.is_visible(0)
+
+    window._show_all_channels()
+    assert window.channels.is_visible(0)
+    assert window.trend.is_visible(0)
+    assert window.config.channel_visible == {}
+
+
+def test_splitter_size_is_saved(window: MainWindow, qapp) -> None:
+    window.show()
+    window.splitter.setSizes([420, 200])
+    qapp.processEvents()
+    sizes = window.splitter.sizes()
+    window.save_settings()
+
+    assert load().splitter_sizes == sizes
+
+
 def test_sidebar_can_be_restored_after_closing(window: MainWindow, qapp) -> None:
     window.show()
     window.numeric_dock.close()
