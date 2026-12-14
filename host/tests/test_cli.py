@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import socket
 from pathlib import Path
 
@@ -56,6 +57,27 @@ def test_sig(sim: Simulator, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["sig", *base_args(sim)]) == 0
     assert "SIG state=off" in capsys.readouterr().out
     assert cli.main(["sig", *base_args(sim), "freq", "0.5"]) == 1
+
+
+def test_capture_channels(sim: Simulator, tmp_path: Path) -> None:
+    code = cli.main(
+        [
+            "capture",
+            *base_args(sim),
+            "--seconds",
+            "0.5",
+            "--out",
+            str(tmp_path),
+            "--channels",
+            "A0,A2",
+        ]
+    )
+    assert code == 0
+    folder = next(path for path in tmp_path.iterdir() if path.is_dir())
+    with open(folder / "data.csv", encoding="utf-8", newline="") as handle:
+        rows = list(csv.reader(handle))
+    assert rows[0] == ["time_s", "sequence", "frame", "A0", "A2"]
+    assert len(rows) > 1
 
 
 def test_capture_writes_session(

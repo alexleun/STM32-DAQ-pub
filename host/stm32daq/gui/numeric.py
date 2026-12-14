@@ -16,6 +16,8 @@ class NumericPanel(QWidget):
         self._scales: list[int] = []
         self._value_labels: list[QLabel] = []
         self._name_labels: list[QLabel] = []
+        self._rows: list[QWidget] = []
+        self._visible: list[bool] = []
 
     def configure(
         self,
@@ -32,6 +34,8 @@ class NumericPanel(QWidget):
         self._scales = list(scales) if scales is not None else [811] * len(names)
         self._value_labels = []
         self._name_labels = []
+        self._rows = []
+        self._visible = [True] * len(self._names)
 
         name_font = QFont()
         name_font.setPointSize(9)
@@ -61,6 +65,7 @@ class NumericPanel(QWidget):
 
             self._name_labels.append(label)
             self._value_labels.append(value)
+            self._rows.append(row)
 
         self._layout.addStretch(1)
 
@@ -81,6 +86,14 @@ class NumericPanel(QWidget):
     def set_name(self, index: int, name: str) -> None:
         if 0 <= index < len(self._name_labels):
             self._name_labels[index].setText(name)
+
+    def set_visible(self, index: int, visible: bool) -> None:
+        if 0 <= index < len(self._rows):
+            self._visible[index] = visible
+            self._rows[index].setVisible(visible)
+
+    def is_visible(self, index: int) -> bool:
+        return self._visible[index] if 0 <= index < len(self._visible) else False
 
     def value_text(self, index: int) -> str:
         return self._value_labels[index].text()

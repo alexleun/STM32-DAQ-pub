@@ -78,7 +78,7 @@ All commands accept `--board`, `--port` and `--data-port`.
 | `daq info` | identity, firmware, channel list, link and stream state |
 | `daq check --seconds N` | per-channel min/avg/max/std and ratiometric volts |
 | `daq monitor [--seconds N]` | live packet/frame counters every 2 s |
-| `daq capture --seconds N` | record a session; `--out`, `--run-name`, `--operator`, `--note` |
+| `daq capture --seconds N` | record a session; `--out`, `--run-name`, `--operator`, `--note`, `--channels A0,A2` |
 | `daq rate --hz N` | set the trigger rate (10000/5000/2000/1000) |
 | `daq sig [args]` | control the PA4 signal generator (`on`, `off`, `wave`, `freq`, `amp`, `offset`, `reset`) |
 | `daq ui` | open the window |
@@ -89,6 +89,7 @@ Examples:
 daq info --board 192.168.1.51
 daq check --board 192.168.1.51 --seconds 3
 daq capture --board 192.168.1.51 --seconds 60 --out D:\runs --run-name pump-test
+daq capture --board 192.168.1.51 --seconds 60 --channels A0,A2 --out D:\runs
 daq rate --board 192.168.1.51 --hz 5000
 daq sig --board 192.168.1.51 wave sine freq 1000 amp 1200 on
 ```
@@ -122,7 +123,9 @@ markers; the View and Tools menus control panels and the temperature offset.
 | Pause | freezes the trend; acquisition and recording continue |
 | Channel name | double-click a name to set a display label (see below) |
 | View menu | shows or restores the channel list, value panel and console |
-| View → Show all channels | makes every hidden channel visible again |
+| View → Show all channels | makes every channel of the active board visible again |
+| Channel View checkbox | shows or hides a channel in the trend and value panel for this board |
+| Channel Log checkbox | includes or excludes a channel from new recordings on this board |
 | Tools → Channel scaling | per-channel scale, offset, unit and decimals |
 | Tools → Temperature offset | trims the internal temperature readout |
 | Tools → Signal generator | PA4 waveform, frequency, amplitude, offset and on/off |
@@ -131,10 +134,17 @@ The trend draws the last 5 s with per-pixel min/max downsampling, so short
 transients are not lost. The mouse wheel zooms, dragging pans, and the cursor
 line reports the nearest sample of the first visible channel. The Y axis is
 fixed at 0-4095 counts (12-bit full scale) so the display does not rescale on
-every frame; zoom it manually for a closer look. Unchecking a channel hides it
-from the trend and the value panel only; the stream and any recording are
-unchanged, and the choice is remembered for the next connection. **View → Show
-all channels** clears the hidden set.
+every frame; zoom it manually for a closer look.
+
+The **View** checkbox hides a channel from the trend and value panel of the
+active board only; the stream, recording and other boards are unaffected. The
+choice is remembered per board address. **View → Show all channels** clears the
+hidden set for the active board only.
+
+The **Log** checkbox is independent of **View**: it selects which channels new
+recordings contain. All channels are logged by default. A channel can be hidden
+from the view but still logged, or visible but not logged. The selection is also
+remembered per board address, so two boards can log different sets.
 
 **Channel labels** are display-only: double-click a channel name, enter e.g.
 `Pump inlet`, and the label replaces the name in the list, the value panel and
@@ -212,7 +222,9 @@ that drops does not disturb the others.
 
 3. Select a tab; **Start**, **Stop**, **Record** and **Marker** apply to that
    board only. Each tab keeps its own trend history, so switching back shows the
-   last seconds of that board instead of an empty plot.
+   last seconds of that board instead of an empty plot. The View and Log
+   checkboxes are also per board: hide channels on one board without changing
+   the other, and give each board its own recording set.
 
 4. **Disconnect** closes only the active board. **Connect** on a new address adds
    a tab and keeps the existing ones.
@@ -230,14 +242,18 @@ python host\scripts\screenshot.py docs\images\host-app.png
 ## Recording
 
 `Record` asks for a run name, operator and note, then writes the session folder
-described above. The status bar shows `REC <elapsed> ~<projected MB>`; the
-projection assumes the current rate and channel count. Recording needs at least
-100 MB free, checked before the session is created.
+described above. The CSV contains only the channels whose **Log** box is ticked
+for that board, in the order reported by `HELLO`; the View selection does not
+affect the file. All channels are logged by default, and a recording is refused
+if none is selected. The status bar shows `REC <elapsed> ~<projected MB>` using
+the logged channel count. Recording needs at least 100 MB free, checked before
+the session is created. `meta.json` lists every channel with a `logged` flag and
+records the CSV column set.
 
 ### CSV limits
 
-At 17 channels and 10 kSPS the CSV grows by about 1.1 MB/s, or 600,000 rows per
-minute:
+With all 17 channels logged at 10 kSPS the CSV grows by about 1.1 MB/s, or
+600,000 rows per minute; deselected channels reduce the row width:
 
 | Tool | Practical limit | Consequence |
 |---|---|---|
@@ -294,8 +310,8 @@ Recordings default to `Documents\STM32-DAQ\captures`, one folder per run:
 
 ```text
 2026-12-02_140512_192.168.1.51\
-  data.csv      one row per frame, full rate
-  meta.json     HELLO identity, channels, rate, operator, anchors
+  data.csv      one row per frame, full rate, logged channels only
+  meta.json     HELLO identity, all channels with logged flags, CSV columns, rate, operator, anchors
   events.log    start/stop, rate changes, markers, sequence gaps
 ```
 

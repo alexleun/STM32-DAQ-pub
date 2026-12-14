@@ -198,8 +198,12 @@ Rules that keep it coherent:
   at once on 5001-5010, one tab and one session per board. Do not bypass the
   lock.
 - A capture is `data.csv` + `meta.json` + `events.log`. `meta.json` is the data
-  dictionary (names, units, firmware, time anchor); never write a session
-  without it.
+  dictionary (names, units, logged flags, firmware, time anchor); never write a
+  session without it.
+- Each board keeps its own View and Log selections in `board_channels`. A capture
+  contains only that board's logged channels, in `HELLO` order, and `meta.json`
+  names the CSV columns and flags every descriptor. Do not assume a fixed 17
+  CSV columns.
 - The recorder never drops silently: a full queue increments `lost`, visible in
   the UI and the session metadata.
 - Do not block the GUI thread on sockets or disk. The client owns the receive

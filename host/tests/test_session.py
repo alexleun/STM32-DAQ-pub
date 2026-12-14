@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 from pathlib import Path
 
@@ -93,3 +94,32 @@ def test_metadata_records_channels_and_counts(tmp_path: Path) -> None:
     assert meta["counts"]["blocks"] == 1
     assert meta["csv"]["columns"][3] == "A0"
     assert len(meta["channels"]) == 17
+
+
+def test_selected_channels_write_a_subset(tmp_path: Path) -> None:
+    session = Session(StubClient(), capture_root=tmp_path, flush_interval=0.0)
+    folder = session.start(channels=["A0", "A2"])
+    session.ingest(make_block(sequence=1, timestamp_ms=1000))
+    session.stop()
+
+    with open(folder / "data.csv", encoding="utf-8", newline="") as handle:
+        rows = list(csv.reader(handle))
+    assert rows[0] == ["time_s", "sequence", "frame", "A0", "A2"]
+    assert len(rows) == 41
+    assert all(len(row) == 5 for row in rows[1:])
+
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    assert meta["csv"]["indices"] == [0, 2]
+    logged = [channel["name"] for channel in meta["channels"] if channel["logged"]]
+    assert logged == ["A0", "A2"]
+    assert len(meta["channels"]) == 17
+
+
+def test_empty_or_unknown_selection_is_refused(tmp_path: Path) -> None:
+    session = Session(StubClient(), capture_root=tmp_path, flush_interval=0.0)
+    with pytest.raises(SessionError, match="at least one channel"):
+        session.start(channels=[])
+    with pytest.raises(SessionError, match="unknown channel"):
+        session.start(channels=["A99"])
+    assert not session.recording
+    assert list(tmp_path.iterdir()) == []

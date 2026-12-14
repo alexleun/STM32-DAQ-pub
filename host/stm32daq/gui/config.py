@@ -20,6 +20,7 @@ class AppConfig:
     temp_offset_c: float = 0.0
     channel_formats: dict[str, dict] = field(default_factory=dict)
     channel_visible: dict[str, bool] = field(default_factory=dict)
+    board_channels: dict[str, dict] = field(default_factory=dict)
     splitter_sizes: list[int] = field(default_factory=list)
     sig_wave: str = "sine"
     sig_freq: float = 1000.0

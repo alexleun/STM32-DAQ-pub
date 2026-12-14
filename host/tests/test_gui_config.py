@@ -12,6 +12,7 @@ def test_config_round_trip(tmp_path) -> None:
         temp_offset_c=1.5,
         channel_formats={"A0": {"scale": 0.0061, "offset": -2.0, "unit": "bar", "decimals": 2}},
         channel_visible={"A2": False},
+        board_channels={"192.168.1.51": {"visible": {"A0": False}, "log": {"A1": False}}},
         splitter_sizes=[500, 160],
         sig_wave="triangle",
         sig_freq=250.0,
@@ -28,6 +29,7 @@ def test_config_round_trip(tmp_path) -> None:
     assert loaded.temp_offset_c == 1.5
     assert loaded.channel_formats["A0"]["unit"] == "bar"
     assert loaded.channel_visible == {"A2": False}
+    assert loaded.board_channels["192.168.1.51"]["log"] == {"A1": False}
     assert loaded.splitter_sizes == [500, 160]
     assert loaded.sig_wave == "triangle"
     assert loaded.sig_freq == 250.0

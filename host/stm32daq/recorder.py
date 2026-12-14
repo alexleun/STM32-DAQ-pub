@@ -73,6 +73,7 @@ class CsvSink:
         self.meta: dict = {}
         self._data = None
         self._events = None
+        self._indices: list[int] = []
         self._last_flush = 0.0
         self._lock = threading.Lock()
 
@@ -87,6 +88,14 @@ class CsvSink:
         self._events = open(self.folder / "events.log", "w", encoding="utf-8", newline="")
 
         columns = meta.get("csv", {}).get("columns") or ["time_s", "sequence", "frame"]
+        csv_meta = meta.get("csv", {})
+        indices = csv_meta.get("indices")
+        if indices is None:
+            rows = len(csv_meta.get("columns", [])) - 3
+            if rows <= 0:
+                rows = int(meta.get("board", {}).get("channels", 0))
+            indices = range(max(0, rows))
+        self._indices = [int(index) for index in indices]
         csv.writer(self._data).writerow(columns)
         self._data.flush()
         self._write_meta()
@@ -105,7 +114,7 @@ class CsvSink:
         for index, frame in enumerate(block.values):
             lines.append(
                 f"{time_s + index * step:.4f},{block.sequence},{index},"
-                + ",".join(str(value) for value in frame)
+                + ",".join(str(frame[channel]) for channel in self._indices)
                 + "\n"
             )
         self._data.write("".join(lines))

@@ -1,10 +1,12 @@
 """Two boards in one window: tabs, independent streams, captures and disconnects."""
 from __future__ import annotations
 
+import csv
 import json
 import time
 
 import pytest
+from PySide6.QtCore import Qt
 
 from stm32daq.gui.config import AppConfig
 from stm32daq.gui.main_window import MainWindow
@@ -114,6 +116,80 @@ def test_two_boards_record_independent_sessions(
     assert meta_b["run"]["name"] == "board-b"
     assert meta_a["status"] == "complete"
     assert meta_b["status"] == "complete"
+
+
+def test_boards_keep_independent_view_and_log(
+    window: MainWindow, simulators, qapp
+) -> None:
+    assert connect_both(window, simulators)
+    names_a = list(window.boards[BOARD_A].info.names)
+    names_b = list(window.boards[BOARD_B].info.names)
+
+    window.tabs.setCurrentIndex(0)
+    qapp.processEvents()
+    window.channels.item(0, 0).setCheckState(Qt.Unchecked)  # A0 not viewed on A
+    window.channels.item(1, 1).setCheckState(Qt.Unchecked)  # A1 not logged on A
+    assert not window.channels.is_visible(0)
+    assert not window.numeric.is_visible(0)
+    assert not window.channels.is_logged(1)
+
+    window.tabs.setCurrentIndex(1)
+    qapp.processEvents()
+    assert window.channels.is_visible(0)
+    assert window.channels.is_logged(1)
+    window.channels.item(2, 0).setCheckState(Qt.Unchecked)  # A2 not viewed on B
+    window.channels.item(3, 1).setCheckState(Qt.Unchecked)  # A3 not logged on B
+
+    assert window.config.board_channels[BOARD_A] == {
+        "visible": {"A0": False},
+        "log": {"A1": False},
+    }
+    assert window.config.board_channels[BOARD_B] == {
+        "visible": {"A2": False},
+        "log": {"A3": False},
+    }
+
+    window.tabs.setCurrentIndex(0)
+    qapp.processEvents()
+    assert not window.channels.is_visible(0)
+    assert not window.channels.is_logged(1)
+    assert window.channels.is_visible(2)
+    assert window.channels.is_logged(3)
+
+    assert window.start_stream()
+    window.tabs.setCurrentIndex(1)
+    qapp.processEvents()
+    assert window.start_stream()
+    window.tabs.setCurrentIndex(0)
+    qapp.processEvents()
+    assert window.start_recording("selected-a")
+    window.tabs.setCurrentIndex(1)
+    qapp.processEvents()
+    assert window.start_recording("selected-b")
+    pump(qapp, 0.8)
+
+    folder_a = window.boards[BOARD_A].session.folder
+    folder_b = window.boards[BOARD_B].session.folder
+    window._stop_recording()
+    window.tabs.setCurrentIndex(0)
+    qapp.processEvents()
+    window._stop_recording()
+
+    with open(folder_a / "data.csv", encoding="utf-8", newline="") as handle:
+        header_a = next(csv.reader(handle))
+    with open(folder_b / "data.csv", encoding="utf-8", newline="") as handle:
+        header_b = next(csv.reader(handle))
+    assert header_a == ["time_s", "sequence", "frame", *[n for n in names_a if n != "A1"]]
+    assert header_b == ["time_s", "sequence", "frame", *[n for n in names_b if n != "A3"]]
+
+    meta_a = json.loads((folder_a / "meta.json").read_text(encoding="utf-8"))
+    meta_b = json.loads((folder_b / "meta.json").read_text(encoding="utf-8"))
+    assert [c["name"] for c in meta_a["channels"] if c["logged"]] == [
+        n for n in names_a if n != "A1"
+    ]
+    assert [c["name"] for c in meta_b["channels"] if c["logged"]] == [
+        n for n in names_b if n != "A3"
+    ]
 
 
 def test_disconnecting_one_board_leaves_the_other_running(

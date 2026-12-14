@@ -1,7 +1,8 @@
 """Main window: toolbar, live trend, channel list, numeric panel, console."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, field
 
 from PySide6.QtCore import QByteArray, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
@@ -51,6 +52,8 @@ class BoardSession:
     trend: TrendWidget | None = None
     last_block: SampleBlock | None = None
     t0_board: int | None = None
+    visible: dict[str, bool] = field(default_factory=dict)
+    logged: dict[str, bool] = field(default_factory=dict)
 
 
 class RecordDialog(QDialog):
@@ -177,6 +180,7 @@ class MainWindow(QMainWindow):
         channels_dock = QDockWidget("Channels", self)
         channels_dock.setObjectName("channels-dock")
         channels_dock.setWidget(self.channels)
+        channels_dock.setMinimumWidth(250)
         self.addDockWidget(Qt.LeftDockWidgetArea, channels_dock)
 
         numeric_dock = QDockWidget("Values", self)
@@ -187,7 +191,7 @@ class MainWindow(QMainWindow):
 
         self.channels_dock = channels_dock
         self.numeric_dock = numeric_dock
-        self.resizeDocks([channels_dock, numeric_dock], [220, 220], Qt.Horizontal)
+        self.resizeDocks([channels_dock, numeric_dock], [300, 220], Qt.Horizontal)
 
         # Closing a dock with [x] must be reversible.
         view_menu = self.menuBar().addMenu("&View")
@@ -216,6 +220,7 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(self.act_signal)
 
         self.channels.visibility_changed.connect(self._on_visibility)
+        self.channels.log_changed.connect(self._on_log)
         self.channels.rename_requested.connect(self._rename_channel)
 
         toolbar = self.addToolBar("Main")
@@ -318,6 +323,14 @@ class MainWindow(QMainWindow):
             schedule=lambda seconds, cb: QTimer.singleShot(int(seconds * 1000), cb),
             on_change=self._update_actions,
         )
+        saved = self.config.board_channels.get(target)
+        if saved is None:
+            visible = dict(self.config.channel_visible)
+            logged: dict[str, bool] = {}
+        else:
+            visible = dict(saved.get("visible", {}))
+            logged = dict(saved.get("log", {}))
+
         entry = BoardSession(
             board=target,
             control_port=control_port or self.control_port,
@@ -327,6 +340,8 @@ class MainWindow(QMainWindow):
             interpreter=interpreter,
             info=device,
             trend=TrendWidget(),
+            visible=visible,
+            logged=logged,
         )
         assert entry.trend is not None
         entry.trend.configure(device.names)
@@ -404,6 +419,7 @@ class MainWindow(QMainWindow):
         for index in range(len(self._names)):
             self._apply_channel_name(index)
         self._apply_visibility()
+        self._apply_log()
 
         self._last_block = session.last_block
         if self._last_block is not None:
@@ -547,18 +563,23 @@ class MainWindow(QMainWindow):
         if self.interpreter is None or not self.interpreter.streaming:
             if not self.start_stream():
                 return False
+        channels = self._log_names()
+        if not channels:
+            self._notify("ERR select at least one channel to log")
+            return False
         try:
             folder = self.session.start(
                 run_name=run_name,
                 operator=operator if operator is not None else self.config.operator,
                 note=note,
+                channels=channels,
             )
         except (SessionError, OSError) as exc:
             self._notify(f"ERR record: {exc}")
             return False
         if operator is not None:
             self.config.operator = operator
-        self._notify(f"recording -> {folder}")
+        self._notify(f"recording {len(channels)} ch -> {folder}")
         self._update_actions()
         return True
 
@@ -810,21 +831,73 @@ class MainWindow(QMainWindow):
 
     def _on_visibility(self, row: int, visible: bool) -> None:
         self.trend.set_visible(row, visible)
-        if 0 <= row < len(self._names):
-            self.config.channel_visible[self._names[row]] = visible
+        self.numeric.set_visible(row, visible)
+        entry = self.boards.get(self.active_board)
+        if entry is None or not 0 <= row < len(self._names):
+            return
+        name = self._names[row]
+        if visible:
+            entry.visible.pop(name, None)
+        else:
+            entry.visible[name] = False
+        self._persist_board_selection(entry)
 
     def _apply_visibility(self) -> None:
+        entry = self.boards.get(self.active_board)
         for row, name in enumerate(self._names):
-            visible = self.config.channel_visible.get(name, True)
+            visible = True if entry is None else entry.visible.get(name, True)
             self.channels.set_visible(row, visible)
             self.trend.set_visible(row, visible)
+            self.numeric.set_visible(row, visible)
+
+    def _on_log(self, row: int, logged: bool) -> None:
+        entry = self.boards.get(self.active_board)
+        if entry is None or not 0 <= row < len(self._names):
+            return
+        name = self._names[row]
+        if logged:
+            entry.logged.pop(name, None)
+        else:
+            entry.logged[name] = False
+        self._persist_board_selection(entry)
+
+    def _apply_log(self) -> None:
+        entry = self.boards.get(self.active_board)
+        for row, name in enumerate(self._names):
+            logged = True if entry is None else entry.logged.get(name, True)
+            self.channels.set_logged(row, logged)
+
+    def _log_names(self) -> list[str]:
+        entry = self.boards.get(self.active_board)
+        if entry is None:
+            return list(self._names)
+        return [name for name in self._names if entry.logged.get(name, True)]
+
+    def _persist_board_selection(self, entry: BoardSession) -> None:
+        visible = {name: value for name, value in entry.visible.items() if not value}
+        logged = {name: value for name, value in entry.logged.items() if not value}
+        data: dict[str, dict] = {}
+        if visible:
+            data["visible"] = visible
+        if logged:
+            data["log"] = logged
+        # An empty entry is explicit: it stops the legacy global visibility from
+        # being re-applied on the next connection.
+        self.config.board_channels[entry.board] = data
 
     def _show_all_channels(self) -> None:
+        entry = self.boards.get(self.active_board)
+        if entry is not None:
+            entry.visible.clear()
+            self._persist_board_selection(entry)
         for row in range(len(self._names)):
             self.channels.set_visible(row, True)
             self.trend.set_visible(row, True)
-        self.config.channel_visible.clear()
-        self._notify("all channels visible")
+            self.numeric.set_visible(row, True)
+        self._notify(
+            f"all channels visible"
+            + (f" on {self.active_board}" if self.active_board else "")
+        )
 
     def _toggle_console(self, visible: bool) -> None:
         if visible:

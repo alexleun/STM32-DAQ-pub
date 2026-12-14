@@ -86,6 +86,7 @@ class Session:
         run_name: str = "",
         operator: str = "",
         note: str = "",
+        channels: list[str] | None = None,
     ) -> Path:
         with self._lock:
             if self._recording:
@@ -93,6 +94,21 @@ class Session:
             device = self.client.device
             if device is None:
                 raise SessionError("connect to a board before recording")
+
+            names = list(device.names)
+            if channels is None:
+                selected = names
+            else:
+                wanted = {str(name) for name in channels}
+                unknown = wanted - set(names)
+                if unknown:
+                    raise SessionError(
+                        "unknown channel(s): " + ", ".join(sorted(unknown))
+                    )
+                selected = [name for name in names if name in wanted]
+                if not selected:
+                    raise SessionError("select at least one channel to log")
+            indices = [names.index(name) for name in selected]
 
             self._started_at = time.time()
             self._t0_board = None
@@ -102,7 +118,7 @@ class Session:
             self._frames = 0
 
             recorder = Recorder(CsvSink(self.capture_root, flush_interval=self.flush_interval))
-            recorder.open(self._build_meta(device, run_name, operator, note))
+            recorder.open(self._build_meta(device, run_name, operator, note, selected, indices))
             self._recorder = recorder
             self._recording = True
 
@@ -172,6 +188,8 @@ class Session:
         run_name: str,
         operator: str,
         note: str,
+        selected: list[str],
+        indices: list[int],
     ) -> dict:
         return {
             "board": {
@@ -189,6 +207,7 @@ class Session:
                     "name": desc.name,
                     "unit": desc.unit,
                     "scale_uv": desc.scale_uv,
+                    "logged": desc.index in indices,
                 }
                 for desc in device.descriptors
             ],
@@ -199,6 +218,9 @@ class Session:
             .isoformat(timespec="seconds"),
             "t0_board_ms": None,
             "status": "recording",
-            "csv": {"columns": ["time_s", "sequence", "frame", *device.names]},
+            "csv": {
+                "columns": ["time_s", "sequence", "frame", *selected],
+                "indices": indices,
+            },
             "counts": {},
         }

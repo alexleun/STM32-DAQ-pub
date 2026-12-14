@@ -162,7 +162,7 @@ def test_channel_alias_applies_to_all_views(window: MainWindow, qapp) -> None:
     window.config.channel_names["A0"] = "Pump inlet"
     window._apply_channel_name(0)
 
-    assert window.channels.item(0, 2).text() == "Pump inlet"
+    assert window.channels.item(0, 3).text() == "Pump inlet"
     assert window.numeric._name_labels[0].text() == "Pump inlet"
     assert window.trend._names[0] == "Pump inlet"
 
@@ -179,7 +179,7 @@ def test_custom_channel_format_is_applied(window: MainWindow, qapp) -> None:
     pump(qapp, 1.0)
 
     assert window._format_text(0, 1000) == "10.00 bar"
-    assert window.channels.item(0, 3).text().endswith(" bar")
+    assert window.channels.item(0, 4).text().endswith(" bar")
     assert window.numeric.value_text(0).endswith(" bar")
 
 
@@ -209,16 +209,18 @@ def test_scaling_action_persists(window: MainWindow, qapp, monkeypatch) -> None:
 
 
 def test_hidden_channel_is_restored(window: MainWindow, qapp) -> None:
-    window.config.channel_visible["A0"] = False
+    window.config.board_channels["127.0.0.1"] = {"visible": {"A0": False}}
     assert window.start_demo()
 
     assert not window.channels.is_visible(0)
     assert not window.trend.is_visible(0)
+    assert not window.numeric.is_visible(0)
 
     window._show_all_channels()
     assert window.channels.is_visible(0)
     assert window.trend.is_visible(0)
-    assert window.config.channel_visible == {}
+    assert window.numeric.is_visible(0)
+    assert window.config.board_channels["127.0.0.1"] == {}
 
 
 def test_splitter_size_is_saved(window: MainWindow, qapp) -> None:

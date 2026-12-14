@@ -17,7 +17,7 @@ from .client import ClientStats, DaqClient, DaqError
 from .paths import resolve_capture_root
 from .pidlock import LockError, PidLock
 from .protocol import RATE_PRESETS
-from .session import Session
+from .session import Session, SessionError
 
 DEFAULT_BOARD = "192.168.1.50"
 
@@ -185,8 +185,16 @@ def cmd_capture(args: argparse.Namespace) -> int:
         with PidLock():
             client.connect()
             session = Session(client, capture_root=resolve_capture_root(args.out))
+            channels = (
+                [name.strip() for name in args.channels.split(",") if name.strip()]
+                if args.channels
+                else None
+            )
             folder = session.start(
-                run_name=args.run_name, operator=args.operator, note=args.note
+                run_name=args.run_name,
+                operator=args.operator,
+                note=args.note,
+                channels=channels,
             )
             client.start()
             print(f"capturing {args.seconds or 'until Ctrl+C'} s -> {folder}", flush=True)
@@ -310,6 +318,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common(capture)
     capture.add_argument("--seconds", type=float, default=0.0)
     capture.add_argument("--out", default=None, help="capture root folder")
+    capture.add_argument("--channels", default=None, help="comma-separated channel names to log")
     capture.add_argument("--run-name", default="")
     capture.add_argument("--operator", default="")
     capture.add_argument("--note", default="")
@@ -345,6 +354,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERR {exc}", file=sys.stderr)
         return 1
     except LockError as exc:
+        print(f"ERR {exc}", file=sys.stderr)
+        return 1
+    except SessionError as exc:
         print(f"ERR {exc}", file=sys.stderr)
         return 1
     except OSError as exc:
