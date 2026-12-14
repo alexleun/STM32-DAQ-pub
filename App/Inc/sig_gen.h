@@ -35,8 +35,8 @@ void SigGen_Stop(void);
 /** True while a waveform is being generated. */
 bool SigGen_IsRunning(void);
 
-/** Load the 1 count/us ramp preset used by the skew tool (does not start it). */
-void SigGen_RampPreset(void);
+/** Load the 122.07 Hz triangle skew preset (does not start it). */
+void SigGen_SkewPreset(void);
 
 /**
  * Execute a `sig` subcommand ("", "on", "off", "wave sine", "freq 1000",

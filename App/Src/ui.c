@@ -433,10 +433,10 @@ static void ui_execute_command(void)
 
             if ((arg != NULL) && (strcasecmp(arg, "on") == 0))
             {
-                SigGen_RampPreset();
+                SigGen_SkewPreset();
                 if (SigGen_Start())
                 {
-                    printf("OK sig on (ramp 122.07 Hz, 1 count/us)\r\n");
+                    printf("OK sig on (triangle 122.07 Hz, 1 count/us)\r\n");
                 }
                 else
                 {

@@ -255,7 +255,7 @@ Rules that keep it coherent:
 - PA4 is a **bench signal output**: DAC1_OUT1 driven from a 256-point table by
   TIM6 through DMA1 Stream 5. Waveforms are sine, triangle, ramp, square, saw and
   DC, 1 Hz-10 kHz; it is off by default and controlled with `sig ...` (the old
-  `debug sig on|off` is the 122.07 Hz ramp alias). CubeMX owns the DAC, TIM6 and
+  `debug sig on|off` is the 122.07 Hz triangle skew preset). CubeMX owns the DAC, TIM6 and
   the DMA request; do not add a second DMA init. The output buffer cannot reach
   the rails (about 61-4043 counts).
 - **Arduino digital D11 is PA7 = `RMII_CRS_DV`.** A jumper on it (for example to
@@ -332,7 +332,7 @@ debug stall <ms>          stop draining acquisition blocks for N ms
 debug txskip <ms>         simulate UDP TX backpressure for N ms
 debug linkdown            simulate link down (control path stays up)
 debug linkup              restore simulated link state
-debug sig on|off          alias for the 122.07 Hz ramp on PA4
+debug sig on|off          alias for the 122.07 Hz triangle skew preset
 sig [args]                PA4 signal generator: status, on, off, wave, freq,
                           amp, offset, reset
 ```

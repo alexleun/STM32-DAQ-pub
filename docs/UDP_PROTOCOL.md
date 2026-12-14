@@ -58,11 +58,12 @@ Amplitude and offset are DAC counts, and `offset ± amp` must stay inside
 count is about 0.806 mV. The output buffer cannot reach the rails, so settings
 near 0 or 4095 clip (the bench sees about 61-4043 counts).
 
-`ramp` is a triangle; with 2047 counts of amplitude and a 2048 offset, its
-rising slope is 1 count/µs at 122.07 Hz. The serial console keeps
-`debug sig on|off` as an alias for that ramp preset. The period uses 256 points
-below 3.9 kHz and fewer (at least 32) up to 10 kHz, with the DAC update rate
-capped at 1 MSPS.
+`triangle` is symmetric, `ramp` is a rising one-way ramp and `saw` is a falling
+one-way ramp. The skew preset is a triangle at 122.07 Hz, 2047 amplitude and
+2048 offset, whose rising slope is 1 count/µs. The serial console keeps
+`debug sig on|off` as an alias for that preset. The period uses 256 points below
+3.9 kHz and fewer (at least 32) up to 10 kHz, with the DAC update rate capped at
+1 MSPS.
 
 Only PA4 is available: DAC1_OUT2 is PA5, which is analog input A6 on this board.
 

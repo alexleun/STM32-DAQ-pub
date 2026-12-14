@@ -171,7 +171,8 @@ output buffer cannot reach the rails, so settings near the extremes clip (about
 Loopback check: wire **PA4 to A2**, set a 1 kHz sine with 1 V peak and 1.65 V
 offset, and run `daq check --board 192.168.1.51 --seconds 3`; A2 should report a
 1 kHz, roughly 1 V-peak signal. The same output is used by
-`tools/adc_skew.py`: by default it enables the 122.07 Hz ramp on PA4, measures
+`tools/adc_skew.py`: by default it enables the 122.07 Hz triangle skew preset on
+PA4, measures
 A2 against A3, and turns it off on exit; pass `--no-setup` when an external
 generator drives the channels.
 

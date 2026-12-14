@@ -20,9 +20,9 @@ Usage:
   python tools/adc_skew.py --board 192.168.1.51 --seconds 10 --ref A2 --test A3
   python tools/adc_skew.py --board 192.168.1.51 --no-setup   # external generator
 
-By default the tool enables the board's 122.07 Hz ramp on PA4 (1 count/us) and
-turns it off again on exit, so PA4 must be wired to both channels under test.
-Use --no-setup when an external generator drives A2/A3.
+By default the tool enables the board's 122.07 Hz triangle skew preset on PA4
+(1 count/us) and turns it off again on exit, so PA4 must be wired to both channels
+under test. Use --no-setup when an external generator drives A2/A3.
 
 Exit code is 0 when the measured |skew| is at most --limit-us.
 """
@@ -56,12 +56,12 @@ def crc16_ccitt(data: bytes) -> int:
     return crc
 
 
-def configure_ramp(board: tuple[str, int]) -> bool:
-    """Ask the board for the 1 count/us ramp on PA4. False if unsupported."""
+def configure_skew(board: tuple[str, int]) -> bool:
+    """Ask the board for the 122.07 Hz triangle skew preset. False if unsupported."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(0.7)
     try:
-        for text in ("SIG WAVE RAMP", "SIG FREQ 122.07", "SIG AMP 2047",
+        for text in ("SIG WAVE TRIANGLE", "SIG FREQ 122.07", "SIG AMP 2047",
                      "SIG OFFSET 2048", "SIG ON"):
             sock.sendto(text.encode("ascii"), board)
             try:
@@ -76,7 +76,7 @@ def configure_ramp(board: tuple[str, int]) -> bool:
         sock.close()
 
 
-def stop_ramp(board: tuple[str, int]) -> None:
+def stop_signal(board: tuple[str, int]) -> None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(0.5)
     try:
@@ -231,8 +231,8 @@ def main() -> int:
 
     configured = False
     if not args.no_setup:
-        print("enabling PA4 ramp (122.07 Hz, 1 count/us) ...")
-        configured = configure_ramp((args.board, args.port))
+        print("enabling PA4 triangle skew preset (122.07 Hz, 1 count/us) ...")
+        configured = configure_skew((args.board, args.port))
 
     print(f"capturing {args.seconds:.0f} s from {args.board} "
           f"({args.ref} vs {args.test}) ...")
@@ -241,7 +241,7 @@ def main() -> int:
             (args.board, args.port), args.data_port, args.seconds, args.ref, args.test)
     finally:
         if configured:
-            stop_ramp((args.board, args.port))
+            stop_signal((args.board, args.port))
 
     if not times:
         print("FAIL: no data", file=sys.stderr)

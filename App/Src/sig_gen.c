@@ -162,7 +162,6 @@ static void sig_fill(uint32_t n)
             shape = s_sine[(i * SIG_TABLE_MAX) / n];
             break;
         case SIG_WAVE_TRIANGLE:
-        case SIG_WAVE_RAMP:
             if (i < half)
             {
                 shape = -SIG_SINE_SCALE +
@@ -175,11 +174,17 @@ static void sig_fill(uint32_t n)
                                   (n - half)) / 2;
             }
             break;
+        case SIG_WAVE_RAMP:
+            /* One-way rising ramp, flyback at the period boundary. */
+            shape = -SIG_SINE_SCALE +
+                    (int32_t)((2 * SIG_SINE_SCALE * i) / (n - 1u));
+            break;
         case SIG_WAVE_SQUARE:
             shape = (i < half) ? SIG_SINE_SCALE : -SIG_SINE_SCALE;
             break;
         case SIG_WAVE_SAW:
-            shape = -SIG_SINE_SCALE +
+            /* One-way falling ramp, flyback at the period boundary. */
+            shape = SIG_SINE_SCALE -
                     (int32_t)((2 * SIG_SINE_SCALE * i) / (n - 1u));
             break;
         case SIG_WAVE_DC:
@@ -348,9 +353,9 @@ bool SigGen_IsRunning(void)
     return s_running;
 }
 
-void SigGen_RampPreset(void)
+void SigGen_SkewPreset(void)
 {
-    s_wave = SIG_WAVE_RAMP;
+    s_wave = SIG_WAVE_TRIANGLE;
     s_freq_mhz = 122070u; /* 122.070 Hz: 4 * 2047 * 122.07 = 1 count/us */
     s_amp = 2047u;
     s_offset = 2048u;
