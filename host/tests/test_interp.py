@@ -20,6 +20,7 @@ class StubClient:
         self.rate = 10000
         self.hello_calls = 0
         self.callbacks = []
+        self.sig_calls: list[str] = []
 
     def hello(self):
         self.hello_calls += 1
@@ -40,6 +41,10 @@ class StubClient:
             raise DaqError("ERR RATE BUSY")
         self.rate = hz
         return f"OK RATE {hz}"
+
+    def sig(self, arguments: str = "") -> str:
+        self.sig_calls.append(arguments)
+        return "OK SIG state=off wave=sine freq=1000.000 amp=1241 offset=2048"
 
     def snapshot(self) -> ClientStats:
         return ClientStats(
@@ -123,3 +128,12 @@ def test_status_mentions_stream_and_recording(tmp_path: Path) -> None:
     assert "stream=off" in text
     assert "recording=off" in text
     assert "pps=" in text
+
+
+def test_sig_forwards_arguments(tmp_path: Path) -> None:
+    interp, client, _ = make_interpreter(tmp_path)
+    reply = interp.execute("sig freq 500")
+    assert reply.startswith("OK SIG")
+    assert client.sig_calls == ["freq 500"]
+    assert client.sig_calls != []
+    assert "sig" in interp.execute("help")

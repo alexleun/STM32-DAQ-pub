@@ -80,6 +80,7 @@ All commands accept `--board`, `--port` and `--data-port`.
 | `daq monitor [--seconds N]` | live packet/frame counters every 2 s |
 | `daq capture --seconds N` | record a session; `--out`, `--run-name`, `--operator`, `--note` |
 | `daq rate --hz N` | set the trigger rate (10000/5000/2000/1000) |
+| `daq sig [args]` | control the PA4 signal generator (`on`, `off`, `wave`, `freq`, `amp`, `offset`, `reset`) |
 | `daq ui` | open the window |
 
 Examples:
@@ -89,6 +90,7 @@ daq info --board 192.168.1.51
 daq check --board 192.168.1.51 --seconds 3
 daq capture --board 192.168.1.51 --seconds 60 --out D:\runs --run-name pump-test
 daq rate --board 192.168.1.51 --hz 5000
+daq sig --board 192.168.1.51 wave sine freq 1000 amp 1200 on
 ```
 
 Exit codes: `0` success, `1` board unreachable or data invalid, `2` the window
@@ -123,6 +125,7 @@ markers; the View and Tools menus control panels and the temperature offset.
 | View → Show all channels | makes every hidden channel visible again |
 | Tools → Channel scaling | per-channel scale, offset, unit and decimals |
 | Tools → Temperature offset | trims the internal temperature readout |
+| Tools → Signal generator | PA4 waveform, frequency, amplitude, offset and on/off |
 
 The trend draws the last 5 s with per-pixel min/max downsampling, so short
 transients are not lost. The mouse wheel zooms, dragging pans, and the cursor
@@ -152,6 +155,30 @@ different units, and captures remain raw counts.
 VDDA estimate from VREFINT (`0.76 V at 25 °C`, `2.5 mV/°C`). The die sensor is
 uncalibrated; `Tools → Temperature offset` adds a constant trim after you compare
 it with a reference thermometer. The offset is saved in the config.
+
+**Signal generator** drives PA4 (DAC1_OUT1) with a test waveform, independently
+of acquisition and streaming. Open `Tools → Signal generator`, choose `sine`,
+`triangle`, `ramp`, `square`, `saw` or `dc`, set 1 Hz-10 kHz, peak amplitude and
+offset, then tick **Output on** and press **Apply**. The dialog shows the same
+values in nominal volts and reports the board's error if a setting is refused.
+The last-used values are remembered, but the output is **not** started
+automatically: the board is off after reset.
+
+PA4 is the only analog output. DAC1_OUT2 is PA5, which is A6 on this board. The
+output buffer cannot reach the rails, so settings near the extremes clip (about
+61-4043 counts at 3.3 V). Keep the signal around mid-scale for clean loopback.
+
+Loopback check: wire **PA4 to A2**, set a 1 kHz sine with 1 V peak and 1.65 V
+offset, and run `daq check --board 192.168.1.51 --seconds 3`; A2 should report a
+1 kHz, roughly 1 V-peak signal. The same output is used by
+`tools/adc_skew.py`: by default it enables the 122.07 Hz ramp on PA4, measures
+A2 against A3, and turns it off on exit; pass `--no-setup` when an external
+generator drives the channels.
+
+The console accepts the same commands: `sig`, `sig on|off`, `sig wave <name>`,
+`sig freq <hz>`, `sig amp <counts>`, `sig offset <counts>` and `sig reset`.
+
+![Signal generator](images/signal-generator.png)
 
 Closing a panel with its `[x]` only hides it; the **View** menu brings back
 Channels, Values and Console. The console is a splitter pane at the bottom: drag

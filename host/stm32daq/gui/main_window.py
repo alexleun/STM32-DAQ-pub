@@ -31,6 +31,7 @@ from .console import ConsolePane
 from .netcheckdialog import NetworkDialog
 from .numeric import NumericPanel
 from .scaling import ChannelScalingDialog
+from .signal import SignalDialog
 from .trend import TrendWidget
 
 
@@ -209,6 +210,10 @@ class MainWindow(QMainWindow):
         self.act_temp_offset = QAction("Temperature offset...", self)
         self.act_temp_offset.triggered.connect(self._set_temp_offset)
         tools_menu.addAction(self.act_temp_offset)
+        self.act_signal = QAction("Signal generator...", self)
+        self.act_signal.setToolTip("Configure the PA4 test signal on the active board")
+        self.act_signal.triggered.connect(self._open_signal)
+        tools_menu.addAction(self.act_signal)
 
         self.channels.visibility_changed.connect(self._on_visibility)
         self.channels.rename_requested.connect(self._rename_channel)
@@ -753,6 +758,28 @@ class MainWindow(QMainWindow):
         if accepted:
             self.config.temp_offset_c = value
             self._notify(f"temperature offset {value:+.1f} C")
+
+    def _open_signal(self) -> None:
+        client = self.client
+        if client is None:
+            self._notify("Connect to a board first")
+            return
+        state = {
+            "wave": self.config.sig_wave,
+            "freq": self.config.sig_freq,
+            "amp": self.config.sig_amp,
+            "offset": self.config.sig_offset,
+        }
+        dialog = SignalDialog(client.sig, state=state, parent=self)
+        dialog.exec()
+        current = dialog.state()
+        self.config.sig_wave = str(current["wave"])
+        self.config.sig_freq = float(current["freq"])
+        self.config.sig_amp = int(current["amp"])
+        self.config.sig_offset = int(current["offset"])
+        self._notify(
+            f"signal generator: {current['wave']} {current['freq']:.3f} Hz"
+        )
 
     def _format_text(self, index: int, raw: int, frame=None) -> str:
         canonical = self._names[index] if 0 <= index < len(self._names) else ""

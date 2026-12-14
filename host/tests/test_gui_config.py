@@ -13,6 +13,10 @@ def test_config_round_trip(tmp_path) -> None:
         channel_formats={"A0": {"scale": 0.0061, "offset": -2.0, "unit": "bar", "decimals": 2}},
         channel_visible={"A2": False},
         splitter_sizes=[500, 160],
+        sig_wave="triangle",
+        sig_freq=250.0,
+        sig_amp=1500,
+        sig_offset=1800,
     )
     save(config)
 
@@ -25,6 +29,10 @@ def test_config_round_trip(tmp_path) -> None:
     assert loaded.channel_formats["A0"]["unit"] == "bar"
     assert loaded.channel_visible == {"A2": False}
     assert loaded.splitter_sizes == [500, 160]
+    assert loaded.sig_wave == "triangle"
+    assert loaded.sig_freq == 250.0
+    assert loaded.sig_amp == 1500
+    assert loaded.sig_offset == 1800
 
 
 def test_missing_config_uses_defaults(tmp_path) -> None:

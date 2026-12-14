@@ -30,7 +30,7 @@ Current pipeline:
 | Target voltage | ~3.2-3.3 V when powered |
 | HSE / SYSCLK | 8 MHz bypass / 72 MHz |
 | ADC inputs | A0=PA3 (IN3), A1=PC0 (IN10), A2=PC3 (IN13), A3=PF3 (ADC3_IN9), A4=PF5 (ADC3_IN15), A5=PF10 (ADC3_IN8), A6=PA5 (IN5), A7=PA6 (IN6), A8=PB1 (IN9), A9=PC2 (ADC3_IN12), A10=PF4 (ADC3_IN14), A11=PF6 (ADC3_IN4), A12=PF7 (ADC3_IN5), A13=PF8 (ADC3_IN6), A14=PF9 (ADC3_IN7) |
-| Bench signal | PA4 = DAC1_OUT1 triangle, TIM6 1 MHz, 1 count/µs (`debug sig on`) |
+| Bench signal | PA4 = DAC1_OUT1 signal generator (table + TIM6 + DMA1 Stream 5), off by default; `sig on` or `debug sig on` |
 | Internal ADC | VREFINT (IN17), temperature (IN18) |
 | Acquisition rate | 10 kHz trigger, 10 kSPS per channel, 170 kSPS aggregate (17 ch) |
 | Block / packet | 40 frames × 17 ch × u16 = 1360 B payload, 28 B header (protocol v4) |
@@ -252,13 +252,12 @@ Rules that keep it coherent:
   through 2^32 before the next update, which stalls triggers for about a minute
   (status shows `ACQ 0Hz` with `err=0`). `Acq_SetRate()` writes
   `__HAL_TIM_SET_COUNTER(&htim2, 0)` right after the new autoreload.
-- PA4 is a **bench signal output** (DAC1 triangle, TIM6 at 1 MHz, 1 count/µs),
-  off by default and started with `debug sig on`. It is for loopback and skew
-  measurement, not for normal acquisition. Two CubeMX defaults break it:
-  TIM6 `Period = 0` produces no update events at all, and TIM6's default
-  `TIM_TRGO_RESET` does not pulse — use period 71, prescaler 0 and
-  `TIM6.TIM_MasterOutputTrigger=TIM_TRGO_UPDATE`. Because `cubemx.cmd` does not
-  sync `Drivers/`, the `stm32f7xx_hal_dac*.c/.h` files were copied in by hand.
+- PA4 is a **bench signal output**: DAC1_OUT1 driven from a 256-point table by
+  TIM6 through DMA1 Stream 5. Waveforms are sine, triangle, ramp, square, saw and
+  DC, 1 Hz-10 kHz; it is off by default and controlled with `sig ...` (the old
+  `debug sig on|off` is the 122.07 Hz ramp alias). CubeMX owns the DAC, TIM6 and
+  the DMA request; do not add a second DMA init. The output buffer cannot reach
+  the rails (about 61-4043 counts).
 - **Arduino digital D11 is PA7 = `RMII_CRS_DV`.** A jumper on it (for example to
   3V3) holds the PHY's CRS_DV line, so the link still reports up but no frames
   pass. Use the Morpho pins labelled PA5/PA6/PB1 for the A6-A8 inputs.
@@ -333,7 +332,9 @@ debug stall <ms>          stop draining acquisition blocks for N ms
 debug txskip <ms>         simulate UDP TX backpressure for N ms
 debug linkdown            simulate link down (control path stays up)
 debug linkup              restore simulated link state
-debug sig on|off          DAC1 PA4 triangle test signal (1 count/us)
+debug sig on|off          alias for the 122.07 Hz ramp on PA4
+sig [args]                PA4 signal generator: status, on, off, wave, freq,
+                          amp, offset, reset
 ```
 
 Expected evidence:

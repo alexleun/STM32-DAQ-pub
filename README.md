@@ -177,6 +177,7 @@ STOP        -> stop streaming
 STATUS      -> link/stream/tx/skip/channels/rate summary
 HELLO/INFO  -> firmware, rate and one descriptor per channel
 RATE <hz>   -> 10000 | 5000 | 2000 | 1000 (refused while streaming)
+SIG <args>  -> PA4 test waveform: on, off, wave, freq, amp, offset, reset
 ```
 
 Data (UDP 5001 by default): one 40-frame block per datagram, 28-byte header +

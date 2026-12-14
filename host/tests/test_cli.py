@@ -50,6 +50,14 @@ def test_rate(sim: Simulator, capsys: pytest.CaptureFixture[str]) -> None:
     assert "OK RATE 5000" in capsys.readouterr().out
 
 
+def test_sig(sim: Simulator, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["sig", *base_args(sim), "wave", "triangle"]) == 0
+    assert "wave=triangle" in capsys.readouterr().out
+    assert cli.main(["sig", *base_args(sim)]) == 0
+    assert "SIG state=off" in capsys.readouterr().out
+    assert cli.main(["sig", *base_args(sim), "freq", "0.5"]) == 1
+
+
 def test_capture_writes_session(
     sim: Simulator, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

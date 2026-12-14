@@ -26,6 +26,11 @@ class _State:
     tx_packets: int = 0
     board_ms: int = 0
     sample_index: int = 0
+    sig_wave: str = "sine"
+    sig_freq_mhz: int = 1000000
+    sig_amp: int = 1241
+    sig_offset: int = 2048
+    sig_on: bool = False
 
 
 class Simulator:
@@ -160,6 +165,8 @@ class Simulator:
                     else:
                         state.rate_hz = rate
                         reply = f"OK RATE {rate}"
+                elif upper == "SIG" or upper.startswith("SIG "):
+                    reply = self._sig(command[3:].strip(), state)
                 elif command:
                     reply = "ERR UNKNOWN"
 
@@ -168,6 +175,74 @@ class Simulator:
 
         if reply is not None:
             self._socket.sendto(reply.encode("ascii"), addr)
+
+    # -- signal generator --------------------------------------------------
+
+    WAVES = ("sine", "triangle", "ramp", "square", "saw", "dc")
+
+    def _sig_status(self, state: _State) -> str:
+        return (
+            f"SIG state={'on' if state.sig_on else 'off'} wave={state.sig_wave} "
+            f"freq={state.sig_freq_mhz // 1000}.{state.sig_freq_mhz % 1000:03d} "
+            f"amp={state.sig_amp} offset={state.sig_offset}"
+        )
+
+    def _sig(self, args: str, state: _State) -> str:
+        parts = args.split()
+        if not parts or parts[0].lower() == "status":
+            return self._sig_status(state)
+
+        command = parts[0].lower()
+        if command == "on":
+            state.sig_on = True
+            return "OK " + self._sig_status(state)
+        if command == "off":
+            state.sig_on = False
+            return "OK " + self._sig_status(state)
+        if command == "reset":
+            state.sig_wave = "sine"
+            state.sig_freq_mhz = 1000000
+            state.sig_amp = 1241
+            state.sig_offset = 2048
+            state.sig_on = False
+            return "OK " + self._sig_status(state)
+        if len(parts) != 2:
+            return "ERR SIG expects on, off, wave, freq, amp, offset, reset or status"
+
+        argument = parts[1]
+        if command == "wave":
+            if argument.lower() not in self.WAVES:
+                return "ERR SIG wave expects sine, triangle, ramp, square, saw or dc"
+            state.sig_wave = argument.lower()
+        elif command == "freq":
+            try:
+                mhz = int(round(float(argument) * 1000.0))
+            except ValueError:
+                return "ERR SIG freq expects 1.000-10000.000 Hz"
+            if not 1000 <= mhz <= 10_000_000:
+                return "ERR SIG freq expects 1.000-10000.000 Hz"
+            state.sig_freq_mhz = mhz
+        elif command in ("amp", "offset"):
+            try:
+                value = int(argument)
+            except ValueError:
+                value = -1
+            if command == "amp":
+                if not 0 <= value <= 2047:
+                    return "ERR SIG amp 0-2047 and offset +/- amp within 0-4095"
+                if state.sig_offset + value > 4095 or state.sig_offset - value < 0:
+                    return "ERR SIG amp 0-2047 and offset +/- amp within 0-4095"
+                state.sig_amp = value
+            else:
+                if not 0 <= value <= 4095:
+                    return "ERR SIG offset 0-4095 and offset +/- amp within 0-4095"
+                if value + state.sig_amp > 4095 or value - state.sig_amp < 0:
+                    return "ERR SIG offset 0-4095 and offset +/- amp within 0-4095"
+                state.sig_offset = value
+        else:
+            return "ERR SIG expects on, off, wave, freq, amp, offset, reset or status"
+
+        return "OK " + self._sig_status(state)
 
     # -- data plane --------------------------------------------------------
 

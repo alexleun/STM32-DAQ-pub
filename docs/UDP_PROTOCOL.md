@@ -23,6 +23,7 @@ or no terminator.
 | `STATUS` | `STATUS link=<up/down> stream=<on/off> tx=<n> skip=<n> channels=<n> rate=<hz> port=<port>` | Query state, counters, channel count, rate and destination port |
 | `HELLO` / `INFO` | identity line + one `CH` line per channel + `CHEND` | Discover identity, capability and channel metadata |
 | `RATE <hz>` | `OK RATE <hz>` | Select the trigger rate (10000, 5000, 2000, 1000) |
+| `SIG ...` | `SIG ...` / `OK SIG ...` | Control the PA4 test-signal generator |
 | anything else | `ERR UNKNOWN` | No state change |
 
 A `START` received while the Ethernet link is down returns `ERR LINK DOWN` and
@@ -36,6 +37,34 @@ host runs one receiver per port.
 `ERR RATE (10000, 5000, 2000, 1000)` for any other value. Changing the rate
 resets the TIM2 counter, so at most one trigger interval is elongated; the next
 packet header carries the new `sample_rate_hz`.
+
+### Signal generator (`SIG`)
+
+PA4 (DAC1_OUT1) can output a test waveform independently of acquisition and
+streaming. The generator is off after reset.
+
+| Command | Reply | Effect |
+|---|---|---|
+| `SIG` / `SIG STATUS` | `SIG state=<on/off> wave=<name> freq=<hz> amp=<counts> offset=<counts>` | Query the generator |
+| `SIG ON` / `SIG OFF` | `OK SIG ...` | Start or stop the output; off drives PA4 to 0 |
+| `SIG WAVE <name>` | `OK SIG ...` | `sine`, `triangle`, `ramp`, `square`, `saw` or `dc` |
+| `SIG FREQ <hz>` | `OK SIG ...` | 1.000-10000.000 Hz |
+| `SIG AMP <counts>` | `OK SIG ...` | Peak amplitude 0-2047 |
+| `SIG OFFSET <counts>` | `OK SIG ...` | Offset 0-4095 |
+| `SIG RESET` | `OK SIG ...` | Sine, 1 kHz, 1 V peak, 1.65 V offset, output off |
+
+Amplitude and offset are DAC counts, and `offset ± amp` must stay inside
+0-4095; otherwise the command is refused. At the nominal 3.3 V reference one
+count is about 0.806 mV. The output buffer cannot reach the rails, so settings
+near 0 or 4095 clip (the bench sees about 61-4043 counts).
+
+`ramp` is a triangle; with 2047 counts of amplitude and a 2048 offset, its
+rising slope is 1 count/µs at 122.07 Hz. The serial console keeps
+`debug sig on|off` as an alias for that ramp preset. The period uses 256 points
+below 3.9 kHz and fewer (at least 32) up to 10 kHz, with the DAC update rate
+capped at 1 MSPS.
+
+Only PA4 is available: DAC1_OUT2 is PA5, which is analog input A6 on this board.
 
 ### Discovery (`HELLO`)
 

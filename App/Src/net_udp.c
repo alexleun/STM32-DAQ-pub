@@ -14,6 +14,7 @@
 #include <strings.h>
 
 #include "main.h"
+#include "sig_gen.h"
 #include "lwip/ip_addr.h"
 #include "lwip/netif.h"
 #include "lwip/pbuf.h"
@@ -467,6 +468,14 @@ static void udp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p,
                            (unsigned long)Acq_GetRate());
             send_reply(addr, port, reply);
         }
+    }
+    else if ((strcasecmp(cmd, "SIG") == 0) ||
+             (strncasecmp(cmd, "SIG ", 4u) == 0))
+    {
+        char reply[160];
+        (void)SigGen_Execute((cmd[3] == '\0') ? "" : (cmd + 4),
+                             reply, sizeof(reply));
+        send_reply(addr, port, reply);
     }
     else if (cmd[0] != '\0')
     {

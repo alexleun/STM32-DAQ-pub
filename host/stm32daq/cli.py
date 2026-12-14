@@ -230,6 +230,16 @@ def cmd_rate(args: argparse.Namespace) -> int:
         client.close()
 
 
+def cmd_sig(args: argparse.Namespace) -> int:
+    client = _client(args)
+    try:
+        reply = client.sig(" ".join(args.arguments))
+        print(reply)
+        return 0 if not reply.startswith("ERR") else 1
+    finally:
+        client.close()
+
+
 def cmd_ui(args: argparse.Namespace) -> int:
     # In a packaged install the CLI deliberately does not carry Qt; if the
     # window executable sits beside it, hand the request over instead.
@@ -309,6 +319,15 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common(rate)
     rate.add_argument("--hz", type=int, default=RATE_PRESETS[0], choices=RATE_PRESETS)
     rate.set_defaults(func=cmd_rate)
+
+    sig = subparsers.add_parser("sig", help="control the PA4 signal generator")
+    _add_common(sig)
+    sig.add_argument(
+        "arguments",
+        nargs="*",
+        help="on, off, wave <name>, freq <hz>, amp <counts>, offset <counts>, reset",
+    )
+    sig.set_defaults(func=cmd_sig)
 
     ui = subparsers.add_parser("ui", help="open the window")
     _add_common(ui)

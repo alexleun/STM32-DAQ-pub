@@ -12,6 +12,7 @@
 #include "lwip.h"
 #include "main.h"
 #include "net_udp.h"
+#include "sig_gen.h"
 #include "ui.h"
 
 #include <stdio.h>
@@ -50,6 +51,11 @@ void App_Init(UART_HandleTypeDef *huart)
 
     UI_Init(huart);
 
+    if (!SigGen_Init())
+    {
+        printf("SIG init failed\r\n");
+    }
+
     if (Acq_HasFault())
     {
         printf("ACQ FAULT: %s\r\n",
@@ -76,6 +82,11 @@ void App_Loop(void)
             s_have_block = true;
             Net_SendBlock(&s_last_block);
         }
+    }
+
+    if (Acq_HasFault())
+    {
+        SigGen_Stop();
     }
 
     UI_Loop();

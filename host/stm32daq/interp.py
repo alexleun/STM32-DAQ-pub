@@ -15,6 +15,8 @@ help                      this list
 info                      board identity, rate and channel names
 status                    stream counters and recording state
 rate <hz>                 set trigger rate (10000/5000/2000/1000)
+sig [args]                PA4 signal generator: status, on, off, wave,
+                          freq, amp, offset, reset
 stream start|stop         start or stop sample streaming
 capture [start] [secs]    start a recording, optionally auto-stop
 capture stop              stop the recording
@@ -59,6 +61,8 @@ class Interpreter:
                 return self._status()
             if command == "rate":
                 return self._rate(parts[1:])
+            if command == "sig":
+                return self._sig(parts[1:])
             if command == "stream":
                 return self._stream(parts[1:])
             if command == "capture":
@@ -114,6 +118,9 @@ class Interpreter:
         reply = self.client.set_rate(requested)
         self._changed()
         return reply
+
+    def _sig(self, arguments: list[str]) -> str:
+        return self.client.sig(" ".join(arguments))
 
     def _stream(self, arguments: list[str]) -> str:
         action = arguments[0].lower() if arguments else ""

@@ -144,3 +144,16 @@ def test_two_boards_stream_to_two_ports() -> None:
         client_b.close()
         sim_a.stop()
         sim_b.stop()
+
+
+def test_sig_round_trip(sim: Simulator) -> None:
+    client = DaqClient("127.0.0.1", control_port=sim.control_port)
+    try:
+        reply = client.sig("WAVE triangle")
+        assert reply.startswith("OK SIG")
+        assert "wave=triangle" in client.sig()
+        assert client.sig("FREQ 0.5").startswith("ERR SIG")
+        assert "state=on" in client.sig("ON")
+        assert "state=off" in client.sig("RESET")
+    finally:
+        client.close()

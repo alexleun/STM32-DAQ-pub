@@ -124,7 +124,14 @@ static void ui_print_help(void)
     printf("  debug txskip <ms>         simulate UDP TX backpressure\r\n");
     printf("  debug linkdown            simulate link down (control path stays up)\r\n");
     printf("  debug linkup              restore simulated link state\r\n");
-    printf("  debug sig on|off          DAC1 PA4 triangle test signal\r\n");
+    printf("  debug sig on|off          alias for the 122 Hz ramp on PA4\r\n");
+    printf("  sig [status]              signal generator state\r\n");
+    printf("  sig on|off                enable or disable the PA4 output\r\n");
+    printf("  sig wave <name>           sine, triangle, ramp, square, saw or dc\r\n");
+    printf("  sig freq <hz>             frequency 1.000-10000.000 Hz\r\n");
+    printf("  sig amp <counts>          peak amplitude 0-2047\r\n");
+    printf("  sig offset <counts>       offset 0-4095\r\n");
+    printf("  sig reset                 sine 1 kHz, output off\r\n");
 }
 
 static void ui_print_banner(void)
@@ -178,6 +185,11 @@ static void ui_print_detailed(void)
            (unsigned long)s_btn_press_count,
            (HAL_GPIO_ReadPin(UI_BTN_PC13_PORT, UI_BTN_PC13_PIN) == GPIO_PIN_SET) ? 1 : 0,
            (HAL_GPIO_ReadPin(UI_BTN_PA0_PORT, UI_BTN_PA0_PIN) == GPIO_PIN_SET) ? 1 : 0);
+    {
+        char sig[96];
+        (void)SigGen_Status(sig, sizeof(sig));
+        printf("sig    : %s\r\n", sig + 4);
+    }
 
     if (b != NULL)
     {
@@ -215,6 +227,8 @@ static void ui_print_status(void)
     const uint32_t rate = (dt != 0u) ? ((frames * 1000u) / dt) : 0u;
     const unsigned vref = (b != NULL) ? b->samples[ACQ_CH_VREF] : 0u;
     const unsigned temp = (b != NULL) ? b->samples[ACQ_CH_TEMP] : 0u;
+    char sig[48];
+    (void)SigGen_StatusShort(sig, sizeof(sig));
 
     if (s_dashboard)
     {
@@ -232,19 +246,19 @@ static void ui_print_status(void)
                n.streaming ? "ON" : "OFF",
                (unsigned long)n.tx_packets, (unsigned long)n.skipped);
         printf("LEDs  LD1 life   LD2 acquisition   LD3 link/stream\r\n");
-        printf("      vref %u  temp %u\r\n", vref, temp);
+        printf("      vref %u  temp %u   %s\r\n", vref, temp, sig);
         printf("> \r\n");
     }
     else
     {
         printf("[%5lu.%03lu] ACQ %5luHz blk=%lu drop=%lu err=%lu | "
-               "NET %s stream=%s tx=%lu skip=%lu | vref=%u temp=%u phy=%s\r\n",
+               "NET %s stream=%s tx=%lu skip=%lu | vref=%u temp=%u phy=%s | %s\r\n",
                (unsigned long)(now / 1000u), (unsigned long)(now % 1000u),
                (unsigned long)rate, (unsigned long)a.produced,
                (unsigned long)a.dropped, (unsigned long)a.dma_errors,
                n.link_up ? "up" : "down", n.streaming ? "on" : "off",
                (unsigned long)n.tx_packets, (unsigned long)n.skipped,
-               vref, temp, ui_phy_link());
+               vref, temp, ui_phy_link(), sig);
     }
 
     s_last_status_ms = now;
@@ -368,6 +382,14 @@ static void ui_execute_command(void)
             printf("ERR stream expects start or stop\r\n");
         }
     }
+    else if ((strcasecmp(cmd, "sig") == 0) ||
+             (strncasecmp(cmd, "sig ", 4u) == 0))
+    {
+        char reply[160];
+        (void)SigGen_Execute((cmd[3] == '\0') ? "" : (cmd + 4),
+                             reply, sizeof(reply));
+        printf("%s\r\n", reply);
+    }
     else if (strncasecmp(cmd, "debug ", 6u) == 0)
     {
         char *save = NULL;
@@ -411,9 +433,10 @@ static void ui_execute_command(void)
 
             if ((arg != NULL) && (strcasecmp(arg, "on") == 0))
             {
+                SigGen_RampPreset();
                 if (SigGen_Start())
                 {
-                    printf("OK sig on (DAC1 PA4 triangle, 1 count/us)\r\n");
+                    printf("OK sig on (ramp 122.07 Hz, 1 count/us)\r\n");
                 }
                 else
                 {

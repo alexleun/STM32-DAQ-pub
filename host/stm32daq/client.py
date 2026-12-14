@@ -170,6 +170,11 @@ class DaqClient:
             raise DaqError(reply)
         return reply
 
+    def sig(self, arguments: str = "") -> str:
+        """Run a `SIG` subcommand ("" is the status query)."""
+        arguments = arguments.strip()
+        return self._request("SIG" if not arguments else f"SIG {arguments}")
+
     # -- receive -----------------------------------------------------------
 
     def subscribe(self, callback: BlockCallback) -> None:

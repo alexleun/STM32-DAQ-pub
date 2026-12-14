@@ -18,6 +18,11 @@ skew between the ADC1 and ADC3 sample instants.
 Usage:
   python tools/adc_skew.py --board 192.168.1.51 --seconds 10
   python tools/adc_skew.py --board 192.168.1.51 --seconds 10 --ref A2 --test A3
+  python tools/adc_skew.py --board 192.168.1.51 --no-setup   # external generator
+
+By default the tool enables the board's 122.07 Hz ramp on PA4 (1 count/us) and
+turns it off again on exit, so PA4 must be wired to both channels under test.
+Use --no-setup when an external generator drives A2/A3.
 
 Exit code is 0 when the measured |skew| is at most --limit-us.
 """
@@ -49,6 +54,39 @@ def crc16_ccitt(data: bytes) -> int:
         for _ in range(8):
             crc = ((crc << 1) ^ 0x1021) & 0xFFFF if (crc & 0x8000) else (crc << 1) & 0xFFFF
     return crc
+
+
+def configure_ramp(board: tuple[str, int]) -> bool:
+    """Ask the board for the 1 count/us ramp on PA4. False if unsupported."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(0.7)
+    try:
+        for text in ("SIG WAVE RAMP", "SIG FREQ 122.07", "SIG AMP 2047",
+                     "SIG OFFSET 2048", "SIG ON"):
+            sock.sendto(text.encode("ascii"), board)
+            try:
+                reply = sock.recvfrom(1024)[0].decode("ascii", errors="replace")
+            except socket.timeout:
+                reply = ""
+            if reply.startswith("ERR"):
+                print(f"warning: {text}: {reply.strip()}", file=sys.stderr)
+                return False
+        return True
+    finally:
+        sock.close()
+
+
+def stop_ramp(board: tuple[str, int]) -> None:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(0.5)
+    try:
+        sock.sendto(b"SIG OFF", board)
+        try:
+            sock.recvfrom(1024)
+        except socket.timeout:
+            pass
+    finally:
+        sock.close()
 
 
 def capture(board: tuple[str, int], data_port: int, seconds: float,
@@ -186,13 +224,24 @@ def main() -> int:
     parser.add_argument("--mode", choices=("ramp", "edges"), default="ramp",
                         help="ramp: linear ramp/triangle (direct reading); "
                              "edges: sine or triangle via threshold crossings")
+    parser.add_argument("--no-setup", action="store_true",
+                        help="do not enable the board ramp; use an external signal")
     parser.add_argument("--limit-us", type=float, default=5.0, help="pass/fail bound")
     args = parser.parse_args()
 
+    configured = False
+    if not args.no_setup:
+        print("enabling PA4 ramp (122.07 Hz, 1 count/us) ...")
+        configured = configure_ramp((args.board, args.port))
+
     print(f"capturing {args.seconds:.0f} s from {args.board} "
           f"({args.ref} vs {args.test}) ...")
-    times, ref_vals, test_vals, period_ms = capture(
-        (args.board, args.port), args.data_port, args.seconds, args.ref, args.test)
+    try:
+        times, ref_vals, test_vals, period_ms = capture(
+            (args.board, args.port), args.data_port, args.seconds, args.ref, args.test)
+    finally:
+        if configured:
+            stop_ramp((args.board, args.port))
 
     if not times:
         print("FAIL: no data", file=sys.stderr)

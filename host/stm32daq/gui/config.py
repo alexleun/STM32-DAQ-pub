@@ -21,6 +21,10 @@ class AppConfig:
     channel_formats: dict[str, dict] = field(default_factory=dict)
     channel_visible: dict[str, bool] = field(default_factory=dict)
     splitter_sizes: list[int] = field(default_factory=list)
+    sig_wave: str = "sine"
+    sig_freq: float = 1000.0
+    sig_amp: int = 1241
+    sig_offset: int = 2048
 
 
 def config_file() -> Path:

@@ -105,3 +105,17 @@ def test_unknown_command(sim: Simulator) -> None:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as control:
         control.bind(("127.0.0.1", 0))
         assert command(control, sim, "WAT") == "ERR UNKNOWN"
+
+
+def test_sig_commands(sim: Simulator) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as control:
+        control.bind(("127.0.0.1", 0))
+        assert command(control, sim, "SIG").startswith("SIG state=off")
+        assert "wave=triangle" in command(control, sim, "SIG WAVE triangle")
+        assert command(control, sim, "SIG FREQ 500").startswith("OK SIG")
+        assert command(control, sim, "SIG AMP 1200").startswith("OK SIG")
+        assert "state=on" in command(control, sim, "SIG ON")
+        assert command(control, sim, "SIG FREQ 0.5").startswith("ERR SIG")
+        assert "wave=sine" in command(control, sim, "SIG RESET")
+        assert "state=off" in command(control, sim, "SIG")
+
