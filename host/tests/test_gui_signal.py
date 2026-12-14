@@ -45,11 +45,11 @@ def test_dialog_loads_and_edits(qapp) -> None:
     dialog.offset.setValue(1800)
     dialog.on.setChecked(True)
     assert dialog.commands() == [
-        "SIG WAVE triangle",
-        "SIG FREQ 250.000",
-        "SIG AMP 1500",
-        "SIG OFFSET 1800",
-        "SIG ON",
+        "WAVE triangle",
+        "FREQ 250.000",
+        "AMP 1500",
+        "OFFSET 1800",
+        "ON",
     ]
 
 
@@ -58,11 +58,11 @@ def test_apply_sends_each_command(qapp) -> None:
     dialog = SignalDialog(sender)
     assert dialog.apply()
     assert sender.calls[1:6] == [
-        "SIG WAVE sine",
-        "SIG FREQ 1000.000",
-        "SIG AMP 1241",
-        "SIG OFFSET 2048",
-        "SIG OFF",
+        "WAVE sine",
+        "FREQ 1000.000",
+        "AMP 1241",
+        "OFFSET 2048",
+        "OFF",
     ]
 
 
@@ -71,7 +71,7 @@ def test_apply_reports_an_error(qapp) -> None:
     dialog = SignalDialog(sender)
 
     def fail(command: str) -> str:
-        if command.startswith("SIG AMP"):
+        if command.startswith("AMP"):
             return "ERR SIG amp 0-2047 and offset +/- amp within 0-4095"
         return sender(command)
 

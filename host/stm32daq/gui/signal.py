@@ -142,12 +142,13 @@ class SignalDialog(QDialog):
     # -- commands ----------------------------------------------------------
 
     def commands(self) -> list[str]:
+        """Arguments for DaqClient.sig(), which prefixes "SIG " itself."""
         return [
-            f"SIG WAVE {self.wave.currentText()}",
-            f"SIG FREQ {self.freq.value():.3f}",
-            f"SIG AMP {self.amp.value()}",
-            f"SIG OFFSET {self.offset.value()}",
-            "SIG ON" if self.on.isChecked() else "SIG OFF",
+            f"WAVE {self.wave.currentText()}",
+            f"FREQ {self.freq.value():.3f}",
+            f"AMP {self.amp.value()}",
+            f"OFFSET {self.offset.value()}",
+            "ON" if self.on.isChecked() else "OFF",
         ]
 
     def apply(self) -> bool:
@@ -160,8 +161,8 @@ class SignalDialog(QDialog):
             if reply.startswith("ERR"):
                 self._set_status(reply, error=True)
                 return False
-        self._set_status("applied", error=False)
         self.refresh()
+        self._set_status("applied", error=False)
         return True
 
     # -- helpers -----------------------------------------------------------
