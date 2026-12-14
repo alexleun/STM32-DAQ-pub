@@ -18,6 +18,9 @@ def test_config_round_trip(tmp_path) -> None:
         sig_freq=250.0,
         sig_amp=1500,
         sig_offset=1800,
+        view_mode="grid",
+        grid_columns=2,
+        overlay_channel="A2",
     )
     save(config)
 
@@ -35,6 +38,9 @@ def test_config_round_trip(tmp_path) -> None:
     assert loaded.sig_freq == 250.0
     assert loaded.sig_amp == 1500
     assert loaded.sig_offset == 1800
+    assert loaded.view_mode == "grid"
+    assert loaded.grid_columns == 2
+    assert loaded.overlay_channel == "A2"
 
 
 def test_missing_config_uses_defaults(tmp_path) -> None:

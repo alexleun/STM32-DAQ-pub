@@ -204,6 +204,9 @@ Rules that keep it coherent:
   contains only that board's logged channels, in `HELLO` order, and `meta.json`
   names the CSV columns and flags every descriptor. Do not assume a fixed 17
   CSV columns.
+- Board trends live in `BoardViewArea` (`gui/views.py`) with Tabs, Grid and
+  Overlay modes. Do not hard-code two boards: the grid scales with the connected
+  count, and the overlay draws one selected channel per board.
 - The recorder never drops silently: a full queue increments `lost`, visible in
   the UI and the session metadata.
 - Do not block the GUI thread on sockets or disk. The client owns the receive

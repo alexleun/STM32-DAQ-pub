@@ -26,6 +26,9 @@ class AppConfig:
     sig_freq: float = 1000.0
     sig_amp: int = 1241
     sig_offset: int = 2048
+    view_mode: str = "tabs"
+    grid_columns: int = 0
+    overlay_channel: str = ""
 
 
 def config_file() -> Path:

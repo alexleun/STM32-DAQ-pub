@@ -123,6 +123,7 @@ markers; the View and Tools menus control panels and the temperature offset.
 | Pause | freezes the trend; acquisition and recording continue |
 | Channel name | double-click a name to set a display label (see below) |
 | View menu | shows or restores the channel list, value panel and console |
+| View → Layout | Tabs, Grid or Overlay; Grid columns and Overlay channel |
 | View → Show all channels | makes every channel of the active board visible again |
 | Channel View checkbox | shows or hides a channel in the trend and value panel for this board |
 | Channel Log checkbox | includes or excludes a channel from new recordings on this board |
@@ -145,6 +146,21 @@ The **Log** checkbox is independent of **View**: it selects which channels new
 recordings contain. All channels are logged by default. A channel can be hidden
 from the view but still logged, or visible but not logged. The selection is also
 remembered per board address, so two boards can log different sets.
+
+**View → Layout** chooses how connected boards share the trend area:
+
+| Mode | Behaviour |
+|---|---|
+| **Tabs** | one board at a time; the tab bar selects it |
+| **Grid** | one pane per board, auto or 1-8 columns; drag row/column dividers; click a pane header to make it active |
+| **Overlay** | one selected canonical channel from every board in one plot, with a board color/dash and legend |
+
+Grid and Overlay update every pane while another board is active; the channel
+list and value panel follow the active pane. Grid columns and the overlay channel
+are saved. Until shared-clock is applied, overlaid boards each start at their own
+first block, so Grid is the sample-honest comparison; the overlay view says so.
+
+![Grid layout](images/host-app-grid.png)
 
 **Channel labels** are display-only: double-click a channel name, enter e.g.
 `Pump inlet`, and the label replaces the name in the list, the value panel and
@@ -224,7 +240,8 @@ that drops does not disturb the others.
    board only. Each tab keeps its own trend history, so switching back shows the
    last seconds of that board instead of an empty plot. The View and Log
    checkboxes are also per board: hide channels on one board without changing
-   the other, and give each board its own recording set.
+   the other, and give each board its own recording set. Use **View → Layout →
+   Grid** to see the boards side by side, or **Overlay** to compare one channel.
 
 4. **Disconnect** closes only the active board. **Connect** on a new address adds
    a tab and keeps the existing ones.
@@ -237,6 +254,7 @@ Regenerate the screenshot above with the demo board:
 
 ```bat
 python host\scripts\screenshot.py docs\images\host-app.png
+python host\scripts\screenshot_grid.py docs\images\host-app-grid.png
 ```
 
 ## Recording

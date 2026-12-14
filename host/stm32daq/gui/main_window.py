@@ -5,7 +5,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QByteArray, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -34,6 +34,7 @@ from .numeric import NumericPanel
 from .scaling import ChannelScalingDialog
 from .signal import SignalDialog
 from .trend import TrendWidget
+from .views import BoardViewArea
 
 
 class _Bridge(QObject):
@@ -150,13 +151,16 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("STM32-DAQ")
 
         self.trend = TrendWidget()
-        self._placeholder_trend = self.trend
+        self._empty_trend = self.trend
         self.channels = ChannelPanel()
         self.numeric = NumericPanel()
         self.console = ConsolePane()
+        self.view_area = BoardViewArea()
+        self.view_area.activated.connect(self._select_board)
+        self.view_area.channel_changed.connect(self._on_overlay_channel)
 
         splitter = QSplitter(Qt.Vertical)
-        splitter.addWidget(self.trend)
+        splitter.addWidget(self.view_area)
         splitter.addWidget(self.console)
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 0)
@@ -203,9 +207,40 @@ class MainWindow(QMainWindow):
         self.act_console.toggled.connect(self._toggle_console)
         view_menu.addAction(self.act_console)
         view_menu.addSeparator()
+        layout_menu = view_menu.addMenu("Layout")
+        self._layout_actions: dict[str, QAction] = {}
+        layout_group = QActionGroup(self)
+        layout_group.setExclusive(True)
+        for mode, label in (("tabs", "Tabs"), ("grid", "Grid"), ("overlay", "Overlay")):
+            action = QAction(label, self)
+            action.setCheckable(True)
+            action.triggered.connect(
+                lambda _checked=False, selected=mode: self._set_view_mode(selected)
+            )
+            layout_group.addAction(action)
+            layout_menu.addAction(action)
+            self._layout_actions[mode] = action
+
+        columns_menu = layout_menu.addMenu("Grid columns")
+        self._column_actions: dict[int, QAction] = {}
+        columns_group = QActionGroup(self)
+        columns_group.setExclusive(True)
+        for count, label in ((0, "Auto"), *((n, str(n)) for n in range(1, 9))):
+            action = QAction(label, self)
+            action.setCheckable(True)
+            action.triggered.connect(
+                lambda _checked=False, selected=count: self._set_grid_columns(selected)
+            )
+            columns_group.addAction(action)
+            columns_menu.addAction(action)
+            self._column_actions[count] = action
+
+        view_menu.addSeparator()
         self.act_show_all = QAction("Show all channels", self)
         self.act_show_all.triggered.connect(self._show_all_channels)
         view_menu.addAction(self.act_show_all)
+        self._set_view_mode(self.config.view_mode)
+        self._set_grid_columns(self.config.grid_columns)
 
         tools_menu = self.menuBar().addMenu("&Tools")
         self.act_scaling = QAction("Channel scaling...", self)
@@ -346,6 +381,7 @@ class MainWindow(QMainWindow):
         assert entry.trend is not None
         entry.trend.configure(device.names)
         self.boards[target] = entry
+        self.view_area.add_board(target, entry.trend)
 
         def callback(block, name=target):
             self._bridge.block.emit((name, block))
@@ -389,19 +425,15 @@ class MainWindow(QMainWindow):
         self.interpreter = session.interpreter
         self.console.set_interpreter(session.interpreter)
 
-        if session.trend is not None and session.trend is not self.trend:
-            # Each board keeps its own trend buffer, so a tab switch shows that
-            # board's real history instead of replaying packets.
-            old = self.splitter.replaceWidget(0, session.trend)
-            session.trend.show()
+        if session.trend is not None:
             self.trend = session.trend
-            if old is not None and old is not self._placeholder_trend:
-                old.hide()
-                old.setParent(None)
+        self.view_area.set_active(board)
 
         device = session.info
         scales = [desc.scale_uv for desc in device.descriptors]
         self._names = list(device.names)
+        self.view_area.set_names(device.names)
+        self.view_area.set_overlay_channel(self.config.overlay_channel)
         self._vref_index = self._names.index("VREF") if "VREF" in self._names else None
         self._temp_index = self._names.index("TEMP") if "TEMP" in self._names else None
         self._defaults = {
@@ -457,6 +489,7 @@ class MainWindow(QMainWindow):
             return False
         self._close_session(entry)
         del self.boards[board]
+        self.view_area.remove_board(board)
         for row in range(self.tabs.count()):
             if self.tabs.tabData(row) == board:
                 self.tabs.blockSignals(True)
@@ -478,7 +511,7 @@ class MainWindow(QMainWindow):
             self.console.set_interpreter(None)
             self._last_block = None
             self._names = []
-            self._show_placeholder_trend()
+            self.trend = self._empty_trend
             self.channels.configure((), (), [])
             self.numeric.configure((), [])
             self.setWindowTitle("STM32-DAQ")
@@ -491,16 +524,6 @@ class MainWindow(QMainWindow):
                 self.tabs.blockSignals(False)
                 self._select_board(board)
                 return
-
-    def _show_placeholder_trend(self) -> None:
-        if self.trend is self._placeholder_trend:
-            return
-        old = self.splitter.replaceWidget(0, self._placeholder_trend)
-        self._placeholder_trend.show()
-        self.trend = self._placeholder_trend
-        if old is not None and old is not self._placeholder_trend:
-            old.hide()
-            old.setParent(None)
 
     def _close_session(self, entry: BoardSession) -> None:
         if entry.session.recording:
@@ -530,7 +553,8 @@ class MainWindow(QMainWindow):
         self.tabs.blockSignals(False)
         self._last_block = None
         self._names = []
-        self._show_placeholder_trend()
+        self.trend = self._empty_trend
+        self.view_area.clear()
         self.channels.configure((), (), [])
         self.numeric.configure((), [])
         self._update_actions()
@@ -667,8 +691,7 @@ class MainWindow(QMainWindow):
             self._last_block = block
 
     def _tick(self) -> None:
-        if self.trend.curve_count and not self.trend.paused:
-            self.trend.redraw()
+        self.view_area.redraw(self._overlay_boards())
         if self._last_block is not None:
             frame = self._last_block.values[-1]
             for index, raw in enumerate(frame):
@@ -683,6 +706,13 @@ class MainWindow(QMainWindow):
         if self.client is not None:
             self._apply_stats(self.client.snapshot())
         self._update_rec_label()
+
+    def _overlay_boards(self) -> list[tuple[str, TrendWidget, list[str]]]:
+        return [
+            (board, entry.trend, list(entry.info.names))
+            for board, entry in self.boards.items()
+            if entry.trend is not None
+        ]
 
     def _apply_stats(self, stats: ClientStats) -> None:
         self._labels["pps"].setText(f"pps={stats.pps:.0f}")
@@ -898,6 +928,25 @@ class MainWindow(QMainWindow):
             f"all channels visible"
             + (f" on {self.active_board}" if self.active_board else "")
         )
+
+    def _set_view_mode(self, mode: str) -> None:
+        if mode not in ("tabs", "grid", "overlay"):
+            mode = "tabs"
+        self.config.view_mode = mode
+        self.view_area.set_mode(mode)
+        for key, action in self._layout_actions.items():
+            action.setChecked(key == mode)
+
+    def _set_grid_columns(self, columns: int) -> None:
+        columns = max(0, int(columns))
+        self.config.grid_columns = columns
+        self.view_area.set_columns(columns)
+        for count, action in self._column_actions.items():
+            action.setChecked(count == columns)
+
+    def _on_overlay_channel(self, name: str) -> None:
+        if name:
+            self.config.overlay_channel = name
 
     def _toggle_console(self, visible: bool) -> None:
         if visible:
