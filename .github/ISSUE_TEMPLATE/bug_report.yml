@@ -1,0 +1,70 @@
+name: Bug report
+description: Report a problem with the firmware, host app, CLI or protocol.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. Please describe the observed behavior and
+        include enough detail to reproduce it. Remove probe serial numbers, MAC
+        addresses and personal file paths from logs and attachments.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Firmware / acquisition
+        - Windows host app / CLI
+        - UDP protocol / documentation
+        - Build / CubeMX / flashing
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Firmware version from `HELLO`/`status`, host version from `daq --version`, or the git commit.
+      placeholder: "e.g. fw=1.0.0, daq 0.1.0, commit 1c5627f"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Connect to board ...
+        2. Run command ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Board and revision, hardware or simulator, Windows/Python version, and wiring if relevant.
+      placeholder: "NUCLEO-F746ZG, Windows 11, Python 3.12, host 192.168.1.106"
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Relevant `monitor.cmd`/`status` lines, `pytest` output, or screenshots.
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I removed probe serial numbers, MAC addresses and personal paths from this report.
+          required: true

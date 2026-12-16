@@ -381,6 +381,15 @@ The intended loop is: edit `App/` → `build.cmd` → `flash.cmd` →
 - `STATUS` does not report the board's receive-ring drop counter, so a board-side
   drop is visible only as missing time in a capture.
 
+## Contributing
+
+Bug reports, feature requests and pull requests are welcome. Open an
+[issue](https://github.com/alexleun/STM32-DAQ-pub/issues/new/choose) using the
+bug or feature template, or read [CONTRIBUTING.md](CONTRIBUTING.md) before
+opening a [pull request](https://github.com/alexleun/STM32-DAQ-pub/pulls).
+Please keep probe serial numbers, MAC addresses and personal paths out of
+public reports and diffs. Host changes run the Windows CI automatically.
+
 ## License
 
 Original code in this repository is released under the **MIT License**; see
