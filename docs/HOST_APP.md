@@ -55,6 +55,10 @@ directory; the CLI is a single file because it is small and used occasionally.
 | `stm32daq.cli` | `daq` entry point |
 | `stm32daq.gui` | PySide6 window (imported only by `daq ui`) |
 
+To write your own program with these modules, see
+[PROGRAMMING_GUIDE.md](PROGRAMMING_GUIDE.md) and the runnable
+[examples/quickstart](../examples/quickstart/README.md) demo.
+
 ## Test without hardware
 
 The simulator speaks the same protocol on loopback:

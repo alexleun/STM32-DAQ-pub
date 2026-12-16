@@ -20,8 +20,12 @@ and a reproducible AI-assisted development workflow.
 - **10 kHz trigger** → **10 kSPS per channel**, **170 kSPS aggregate**.
 - Circular DMA on ADC1 and ADC3, paired and merged into **40-frame blocks**, with
   a 32-block SPSC ring and explicit drop accounting.
-- Streams **250 UDP packets/s** (1388 B each) with sequence, timestamp, and
-  CRC-16/CCITT payload protection (protocol v4).
+- Streams **250 UDP packets/s** (1392 B each) with sequence, timestamp,
+  CRC-16/CCITT payload protection and a shared-clock `sync_tick` (protocol v5;
+  the host still accepts v4).
+- Aligns boards with a **shared 10 kHz clock bus** (CLK on PA0, SYNC on PF14):
+  master/slave roles, `SYNC ARM`, per-board tick offsets and a `tick` column in
+  captures.
 - **Discovers itself**: `HELLO` returns firmware, rate and one descriptor per
   channel, so the host does not need a hard-coded layout.
 - **Selects the trigger rate** at run time (`RATE 10000|5000|2000|1000`).
@@ -99,6 +103,20 @@ daq ui
 recorded without a board. See [docs/HOST_APP.md](docs/HOST_APP.md) for the CLI,
 the capture format and the on-site network checklist.
 
+### Program your own
+
+The [programming guide](docs/PROGRAMMING_GUIDE.md) shows how to read blocks,
+record sessions, control the board, arm the shared clock, speak the raw UDP
+protocol and extend the firmware. The runnable companion is
+[`examples/quickstart`](examples/quickstart/README.md): it records a short
+session against the built-in simulator (no hardware) or a real board.
+
+```bat
+python examples\quickstart\demo.py
+python examples\quickstart\demo.py --board 192.168.1.50
+python examples\quickstart\raw_udp.py --board 192.168.1.50
+```
+
 ### Isolated LAN without DHCP
 
 The production DAQ LAN may have no DHCP server. Set the host’s wired adapter
@@ -152,14 +170,14 @@ ADC3 9 ranks ──► DMA2 Stream 1 ─┤
        32-block SPSC ring (128 ms of margin)
                                 │
                                 ▼
-   App loop ──► 28-byte header + 1360-byte payload ──► UDP
+   App loop ──► 32-byte v5 header + 1360-byte payload ──► UDP
         │
         ▼
 LwIP (NO_SYS=1) ──► LAN8742A ──► Ethernet
 ```
 
-- Application code lives in [`App/`](App) (`acq`, `acq_ring`, `net_udp`, `ui`,
-  `app`).
+- Application code lives in [`App/`](App) (`acq`, `acq_ring`, `clock_sync`,
+  `net_udp`, `sig_gen`, `ui`, `app`).
 - CubeMX owns `Core/`, `LWIP/` and `DAQBoard.ioc`; `Drivers/` and `Middlewares/`
   are copied from your ST installation by `fetch-deps.cmd` and are git-ignored.
 - `scripts/` contains build/flash/monitor/debug/probe/CubeMX/host-IP helpers.
@@ -174,21 +192,23 @@ Control (UDP 5000):
 ```text
 START [<port>] -> stream to the sender's IPv4 address on port 5001, or <port> (1024-65535)
 STOP        -> stop streaming
-STATUS      -> link/stream/tx/skip/channels/rate summary
-HELLO/INFO  -> firmware, rate and one descriptor per channel
+STATUS      -> link/stream/tx/skip/channels/rate/clock/tick/fault summary
+HELLO/INFO  -> firmware, rate, clock role and one descriptor per channel
 RATE <hz>   -> 10000 | 5000 | 2000 | 1000 (refused while streaming)
+SYNC ...    -> shared clock: status, role <r>, arm, rate <hz>
 SIG <args>  -> PA4 test waveform: on, off, wave, freq, amp, offset, reset
 ```
 
-Data (UDP 5001 by default): one 40-frame block per datagram, 28-byte header +
-1360-byte payload, little-endian, CRC-16/CCITT-FALSE.
+Data (UDP 5001 by default): one 40-frame block per datagram, 32-byte header +
+1360-byte payload, little-endian, CRC-16/CCITT-FALSE (1392 bytes total).
+Protocol v4 uses the same layout without `sync_tick` (28-byte header).
 
 | Offset | Size | Field |
 |---:|---:|---|
 | 0 | 4 | magic `DAQ1` |
-| 4 | 1 | version (4) |
-| 5 | 1 | header length |
-| 6 | 2 | flags |
+| 4 | 1 | version (5; v4 legacy) |
+| 5 | 1 | header length (32; 28 for v4) |
+| 6 | 2 | flags (bit 1 tick valid, bits 2-3 clock role) |
 | 8 | 4 | sequence |
 | 12 | 4 | timestamp (ms) |
 | 16 | 4 | sample rate |
@@ -196,7 +216,8 @@ Data (UDP 5001 by default): one 40-frame block per datagram, 28-byte header +
 | 22 | 2 | frames (40) |
 | 24 | 2 | payload bytes (1360) |
 | 26 | 2 | CRC-16 |
-| 28 | 1360 | interleaved u16 samples |
+| 28 | 4 | `sync_tick` (v5 only) |
+| 32 | 1360 | interleaved u16 samples |
 
 Full details: [docs/UDP_PROTOCOL.md](docs/UDP_PROTOCOL.md).
 
@@ -282,6 +303,7 @@ Drivers/                  fetched locally: CMSIS, STM32F7 HAL, LAN8742 BSP (igno
 LWIP/                     CubeMX LwIP init, ethernetif, lwipopts
 Middlewares/              fetched locally: LwIP 2.1.2 (ignored)
 host/                     Python host application: core, CLI, PySide6 window, tests
+examples/                 quickstart demo project (simulator or real board)
 cmake/                    ARM GCC toolchain file
 scripts/                  build/flash/monitor/debug/probe/CubeMX/host-IP/fetch-deps
 fetch-deps.cmd            copy ST libraries from the local STM32CubeF7 package
@@ -299,6 +321,8 @@ openocd.cfg               OpenOCD board config
 
 ## Documentation
 
+- [docs/PROGRAMMING_GUIDE.md](docs/PROGRAMMING_GUIDE.md) - programming guide: host API, raw UDP, shared clock, firmware extension
+- [examples/quickstart](examples/quickstart/README.md) - runnable demo project (simulator or board)
 - [docs/HOST_APP.md](docs/HOST_APP.md) - Windows application, CLI, capture format, on-site network checklist
 - [docs/ADC_CONFIG.md](docs/ADC_CONFIG.md) - ADC/TIM/DMA configuration in CubeMX, clock safety
 - [docs/ADC_ELECTRICAL_CHECK.md](docs/ADC_ELECTRICAL_CHECK.md) - bench check of the analog inputs with jumpers
@@ -333,7 +357,6 @@ The intended loop is: edit `App/` → `build.cmd` → `flash.cmd` →
 ## Roadmap
 
 - Add the `.daq` block-log sink and database ingestion to the host application.
-- Add multi-board synchronization/timestamp alignment (PTP or a shared trigger).
 - Add VREFINT-based calibration and per-channel engineering units in the stream.
 - Allow the board IP to be set over the USB serial port instead of at build time.
 - Add TCP/HTTP configuration and persistent board settings.
