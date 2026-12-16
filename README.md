@@ -33,6 +33,9 @@ and a reproducible AI-assisted development workflow.
   FreeRTOS required.
 - Supports a **no-DHCP LAN**: static host IP, per-board static board IP, and a
   **UID-derived unique MAC** per board.
+- Provides **digital I/O**: one 16-bit port on GPIOE (PE0-PE15 = DIO0-DIO15),
+  per-line direction, output latch, pull mode and pin readback via the `DIO`
+  commands on UDP and the serial console (3.3 V CMOS).
 - Provides **LED status**, a scrolling serial dashboard, and an interactive CLI.
 - Includes deterministic test hooks for fault, ring overflow, TX backpressure,
   and link-down refusal.
@@ -139,6 +142,7 @@ This sets the wired NIC to `192.168.1.106/24`. The boards use static addresses
 | Debug probe | on-board ST-LINK/V2-1 |
 | Ethernet PHY | LAN8742A, RMII, address 0 |
 | ADC inputs | A0-A14 (see [docs/PINOUT.md](docs/PINOUT.md)) |
+| Digital I/O | GPIOE PE0-PE15 = DIO0-DIO15, 16-bit, 3.3 V CMOS |
 | Internal ADC | VREFINT (IN17), temperature (IN18) |
 | Trigger | TIM2 update, 10 kHz default (selectable 10/5/2/1 kHz) |
 | LEDs | LD1 PB0, LD2 PB7, LD3 PB14 (active high) |
@@ -177,7 +181,7 @@ LwIP (NO_SYS=1) ──► LAN8742A ──► Ethernet
 ```
 
 - Application code lives in [`App/`](App) (`acq`, `acq_ring`, `clock_sync`,
-  `net_udp`, `sig_gen`, `ui`, `app`).
+  `dio`, `net_udp`, `sig_gen`, `ui`, `app`).
 - CubeMX owns `Core/`, `LWIP/` and `DAQBoard.ioc`; `Drivers/` and `Middlewares/`
   are copied from your ST installation by `fetch-deps.cmd` and are git-ignored.
 - `scripts/` contains build/flash/monitor/debug/probe/CubeMX/host-IP helpers.
@@ -197,6 +201,7 @@ HELLO/INFO  -> firmware, rate, clock role and one descriptor per channel
 RATE <hz>   -> 10000 | 5000 | 2000 | 1000 (refused while streaming)
 SYNC ...    -> shared clock: status, role <r>, arm, rate <hz>
 SIG <args>  -> PA4 test waveform: on, off, wave, freq, amp, offset, reset
+DIO <args>  -> 16-bit digital I/O: status, dir, out, set, clr, read, pull, reset
 ```
 
 Data (UDP 5001 by default): one 40-frame block per datagram, 32-byte header +
@@ -246,6 +251,7 @@ debug fault               acquisition fault (reset to recover)
 debug stall <ms>          pause consumer (ring overflow test)
 debug txskip <ms>         simulate TX backpressure
 debug linkdown / linkup   simulate link-down for START refusal
+dio [args]                DIO0-DIO15: status, dir, out, set, clr, read, pull, reset
 ```
 
 The CLI also exposes a persistent button-press counter in `status`.

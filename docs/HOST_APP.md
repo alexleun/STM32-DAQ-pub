@@ -86,6 +86,7 @@ All commands accept `--board`, `--port` and `--data-port`.
 | `daq rate --hz N` | set the trigger rate (10000/5000/2000/1000) |
 | `daq sync [status|role <r>|arm|rate <hz>]` | shared clock role, arming and latch |
 | `daq sig [args]` | control the PA4 signal generator (`on`, `off`, `wave`, `freq`, `amp`, `offset`, `reset`) |
+| `daq dio [args]` | control the 16-bit digital I/O port (`status`, `dir`, `out`, `set`, `clr`, `read`, `pull`, `reset`) |
 | `daq ui` | open the window |
 
 Examples:
@@ -97,6 +98,10 @@ daq capture --board 192.168.1.51 --seconds 60 --out D:\runs --run-name pump-test
 daq capture --board 192.168.1.51 --seconds 60 --channels A0,A2 --out D:\runs
 daq rate --board 192.168.1.51 --hz 5000
 daq sig --board 192.168.1.51 wave sine freq 1000 amp 1200 on
+daq dio --board 192.168.1.51
+daq dio --board 192.168.1.51 dir 0001
+daq dio --board 192.168.1.51 out 0001
+daq dio --board 192.168.1.51 read
 ```
 
 Exit codes: `0` success, `1` board unreachable or data invalid, `2` the window
@@ -135,6 +140,7 @@ markers; the View and Tools menus control panels and the temperature offset.
 | Tools → Channel scaling | per-channel scale, offset, unit and decimals |
 | Tools → Temperature offset | trims the internal temperature readout |
 | Tools → Signal generator | PA4 waveform, frequency, amplitude, offset and on/off |
+| Tools → Digital I/O | GPIOE PE0-PE15 direction, output latch, pin levels and pull mode |
 
 The trend draws the last 5 s with per-pixel min/max downsampling, so short
 transients are not lost. The mouse wheel zooms, dragging pans, and the cursor
@@ -212,14 +218,34 @@ The console accepts the same commands: `sig`, `sig on|off`, `sig wave <name>`,
 
 ![Signal generator](images/signal-generator.png)
 
+**Digital I/O** exposes GPIOE PE0-PE15 as DIO0-DIO15, independently of the
+analog stream. Open `Tools → Digital I/O` (modeless, so you can switch board
+tabs while it stays open; it follows the active board and shows that board's
+state). Each of the 16 rows has an **In/Out** direction selector, an **Output**
+latch checkbox and a **Pin** level indicator; choose the input **Pull**
+(`down`, `up` or `none`), then **Apply** to write the output latch before the
+direction mask. **Read** samples the physical pins, **Reset** returns all
+lines to inputs with pull-down and latch zero, and **Close** dismisses the
+dialog. Board errors stay in the dialog and refresh the displayed state. The
+port is 3.3 V CMOS only and off (high impedance inputs) after reset; the
+header pin map is in [PINOUT.md](PINOUT.md#digital-io-port-dio0-dio15).
+
+The active board's DIO state is also shown in the main window status bar as
+`dio dir=.... out=.... in=.... pull=....` (updated every 2 s and immediately
+after a dialog change). The console accepts `dio`, `dio dir <mask>`,
+`dio out <mask>`, `dio set <mask>`, `dio clr <mask>`, `dio read`,
+`dio pull <down|up|none>` and `dio reset`; masks are 16-bit hexadecimal.
+
+![Digital I/O](images/digital-io.png)
+
 Closing a panel with its `[x]` only hides it; the **View** menu brings back
 Channels, Values and Console. The console is a splitter pane at the bottom: drag
 its divider to resize, and the chosen height is saved. Hiding it from View
 restores the previous height.
 
 The console at the bottom runs the same commands as the CLI (`help`, `status`,
-`info`, `rate`, `capture`, `mark`, `stop`), so anything you can type in a
-terminal also works in the window.
+`info`, `rate`, `sig`, `sync`, `dio`, `capture`, `mark`, `stop`), so anything
+you can type in a terminal also works in the window.
 
 ## Two or more boards
 
@@ -292,6 +318,8 @@ Regenerate the screenshot above with the demo board:
 ```bat
 python host\scripts\screenshot.py docs\images\host-app.png
 python host\scripts\screenshot_grid.py docs\images\host-app-grid.png
+python host\scripts\screenshot_signal.py docs\images\signal-generator.png
+python host\scripts\screenshot_dio.py docs\images\digital-io.png
 ```
 
 ## Recording
@@ -351,6 +379,7 @@ answered but no data (firewall), and no host adapter on the board's subnet
 | `rate` | sample rate reported in the packet header |
 | `clock` | clock role and trigger tick; turns red on `SYNC CLOCK` |
 | `offset` | this board's tick offset to the master after an arm |
+| `dio` | active board's DIO direction, output latch, pin sample and pull mode |
 | `phy` | link state reported by the board (`up`/`down`) |
 | `vref` | VREFINT raw count, used for the VDDA and temperature estimate |
 | `temp` | internal die temperature in °C (see the offset above) |

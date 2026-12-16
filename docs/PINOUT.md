@@ -62,6 +62,43 @@ and PF14 as rising-edge EXTI inputs with pull-downs at priority 3; the master
 switches PA0 to AF1 at run time and a standalone or slave board leaves it as an
 input. PA0 is **not** a user button: B1 stays on PC13.
 
+## Digital I/O port (DIO0-DIO15)
+
+GPIOE is used as one 16-bit digital I/O port: `DIO0` = PE0 (mask bit 0)
+through `DIO15` = PE15 (mask bit 15). All 16 lines are 3.3 V CMOS only; do not
+apply 5 V. At boot and after `DIO RESET` every line is an input with an internal
+pull-down and the output latch is zero. Each line can be configured
+independently as an input or push-pull output.
+
+Header locations below are from UM1974 Rev 11, Table 19 (Zio/Arduino
+connectors) and Table 21 (ST morpho connectors) for the NUCLEO-F746ZG:
+
+| Line | MCU pin | Zio/Arduino header | ST morpho header |
+|---|---|---|---|
+| DIO0 | PE0 | CN10 pin 33 (D34) | CN12 pin 64 |
+| DIO1 | PE1 | — | CN11 pin 61 |
+| DIO2 | PE2 | CN10 pin 25 (D31) or CN9 pin 14 (D56) | CN11 pin 46 |
+| DIO3 | PE3 | CN9 pin 22 (D60) | CN11 pin 47 |
+| DIO4 | PE4 | CN9 pin 16 (D57) | CN11 pin 48 |
+| DIO5 | PE5 | CN9 pin 18 (D58) | CN11 pin 50 |
+| DIO6 | PE6 | CN9 pin 20 (D59) | CN11 pin 62 |
+| DIO7 | PE7 | CN10 pin 20 (D41) | CN12 pin 44 |
+| DIO8 | PE8 | CN10 pin 18 (D42) | CN12 pin 40 |
+| DIO9 | PE9 | CN7 pin 4 (D6) | CN12 pin 52 |
+| DIO10 | PE10 | CN10 pin 24 (D40) | CN12 pin 47 |
+| DIO11 | PE11 | CN7 pin 6 (D5) | CN12 pin 56 |
+| DIO12 | PE12 | CN10 pin 26 (D39) | CN12 pin 49 |
+| DIO13 | PE13 | CN7 pin 10 (D3) | CN12 pin 55 |
+| DIO14 | PE14 | CN10 pin 28 (D38) | CN12 pin 51 |
+| DIO15 | PE15 | CN10 pin 30 (D37) | CN12 pin 53 |
+
+PE2 is wired to both CN9 pin 14 and CN10 pin 25; use only one of those header
+positions at a time. Ground is available on CN8 pins 11/13 and CN10 pins 5/17/
+22/27; +3.3 V is CN8 pin 7. The internal pulls are weak (about 40 kOhm) and are
+not a substitute for external termination on long or noisy leads. The serial
+console and UDP control plane share the `DIO` commands; see
+[UDP_PROTOCOL.md](UDP_PROTOCOL.md).
+
 ## On-board functions
 
 | Function | Pin | Notes |

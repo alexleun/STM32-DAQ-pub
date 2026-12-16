@@ -2,9 +2,9 @@
  * @file    net_udp.c
  * @brief   Raw-API UDP control plane and sample stream.
  *
- * Control: UDP port 5000, ASCII START/STOP/STATUS/HELLO/RATE/SYNC, replies to
- *          the sender. Data: 32-byte header + one 40-frame x 17-channel block
- *          (protocol v5), sent to <sender>:5001.
+ * Control: UDP port 5000, ASCII START/STOP/STATUS/HELLO/RATE/SYNC/SIG/DIO,
+ *          replies to the sender. Data: 32-byte header + one 40-frame x
+ *          17-channel block (protocol v5), sent to <sender>:5001.
  */
 #include "net_udp.h"
 
@@ -14,6 +14,7 @@
 #include <strings.h>
 
 #include "clock_sync.h"
+#include "dio.h"
 #include "main.h"
 #include "sig_gen.h"
 #include "lwip/ip_addr.h"
@@ -516,6 +517,14 @@ static void udp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p,
         char reply[160];
         (void)SigGen_Execute((cmd[3] == '\0') ? "" : (cmd + 4),
                              reply, sizeof(reply));
+        send_reply(addr, port, reply);
+    }
+    else if ((strcasecmp(cmd, "DIO") == 0) ||
+             (strncasecmp(cmd, "DIO ", 4u) == 0))
+    {
+        char reply[96];
+        (void)Dio_Execute((cmd[3] == '\0') ? "" : (cmd + 4),
+                          reply, sizeof(reply));
         send_reply(addr, port, reply);
     }
     else if (cmd[0] != '\0')

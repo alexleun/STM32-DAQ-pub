@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import re
 import select
 import socket
 import threading
@@ -38,6 +39,11 @@ class _State:
     arm_pending: bool = False
     arm_fired: bool = False
     nominal_rate: int = p.RATE_PRESETS[0]
+    dio_dir: int = 0
+    dio_out: int = 0
+    dio_pull: str = "down"
+    dio_ext_mask: int = 0
+    dio_ext_value: int = 0
 
 
 class _SyncBus:
@@ -144,6 +150,12 @@ class Simulator:
         with self._lock:
             return self._state.tick
 
+    def set_dio_inputs(self, mask: int, value: int = 0) -> None:
+        """Inject external drivers on DIO input pins for tests."""
+        with self._lock:
+            self._state.dio_ext_mask = int(mask) & 0xFFFF
+            self._state.dio_ext_value = int(value) & 0xFFFF
+
     def hello_text(self) -> str:
         with self._lock:
             state = self._state
@@ -220,6 +232,8 @@ class Simulator:
                     reply = self._sync(command[4:].strip(), state)
                 elif upper == "SIG" or upper.startswith("SIG "):
                     reply = self._sig(command[3:].strip(), state)
+                elif upper == "DIO" or upper.startswith("DIO "):
+                    reply = self._dio(command[3:].strip(), state)
                 elif command:
                     reply = "ERR UNKNOWN"
 
@@ -354,6 +368,79 @@ class Simulator:
             return "ERR SIG expects on, off, wave, freq, amp, offset, reset or status"
 
         return "OK " + self._sig_status(state)
+
+    # -- digital I/O -------------------------------------------------------
+
+    @staticmethod
+    def _dio_mask(text: str) -> int | None:
+        if not re.fullmatch(r"(?:0[xX])?[0-9a-fA-F]{1,4}", text):
+            return None
+        return int(text, 16)
+
+    @staticmethod
+    def _dio_pins(state: _State) -> int:
+        pins = 0
+        for bit in range(16):
+            mask = 1 << bit
+            if state.dio_dir & mask:
+                if state.dio_out & mask:
+                    pins |= mask
+            elif state.dio_ext_mask & mask:
+                if state.dio_ext_value & mask:
+                    pins |= mask
+            elif state.dio_pull == "up":
+                pins |= mask
+        return pins
+
+    def _dio_status(self, state: _State) -> str:
+        return (
+            f"DIO dir={state.dio_dir:04x} out={state.dio_out:04x} "
+            f"in={self._dio_pins(state):04x} pull={state.dio_pull}"
+        )
+
+    def _dio(self, args: str, state: _State) -> str:
+        parts = args.split()
+        if not parts:
+            return self._dio_status(state)
+
+        command = parts[0].lower()
+        if command == "status":
+            return self._dio_status(state) if len(parts) == 1 else "ERR DIO"
+        if command == "read":
+            if len(parts) != 1:
+                return "ERR DIO"
+            return f"DIO in={self._dio_pins(state):04x}"
+        if command == "reset":
+            if len(parts) != 1:
+                return "ERR DIO"
+            state.dio_dir = 0
+            state.dio_out = 0
+            state.dio_pull = "down"
+            return "OK " + self._dio_status(state)
+        if len(parts) != 2:
+            return "ERR DIO"
+
+        argument = parts[1]
+        if command in ("dir", "out", "set", "clr"):
+            mask = self._dio_mask(argument)
+            if mask is None:
+                return "ERR DIO"
+            if command == "dir":
+                state.dio_dir = mask
+            elif command == "out":
+                state.dio_out = mask
+            elif command == "set":
+                state.dio_out |= mask
+            else:
+                state.dio_out &= (~mask) & 0xFFFF
+        elif command == "pull":
+            mode = argument.lower()
+            if mode not in ("down", "up", "none"):
+                return "ERR DIO"
+            state.dio_pull = mode
+        else:
+            return "ERR DIO"
+        return "OK " + self._dio_status(state)
 
     # -- data plane --------------------------------------------------------
 

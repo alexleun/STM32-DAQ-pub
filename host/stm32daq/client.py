@@ -35,6 +35,14 @@ class SampleBlock:
 
 
 @dataclass(frozen=True)
+class DioState:
+    direction: int
+    output: int
+    pins: int
+    pull: str
+
+
+@dataclass(frozen=True)
 class ClientStats:
     packets: int
     frames: int
@@ -215,6 +223,65 @@ class DaqClient:
         if not reply.startswith("OK SYNC RATE"):
             raise DaqError(reply)
         return reply
+
+    # -- digital I/O -------------------------------------------------------
+
+    def dio(self, arguments: str = "") -> str:
+        """Run a `DIO` subcommand ("" is the status query)."""
+        arguments = str(arguments).strip()
+        reply = self._request("DIO" if not arguments else f"DIO {arguments}")
+        if reply.startswith("ERR"):
+            raise DaqError(reply)
+        return reply
+
+    @staticmethod
+    def _dio_fields(text: str) -> dict[str, str]:
+        fields: dict[str, str] = {}
+        for token in text.split()[1:]:
+            if "=" in token:
+                key, value = token.split("=", 1)
+                fields[key] = value
+        return fields
+
+    def _dio_state(self, reply: str) -> DioState:
+        fields = self._dio_fields(reply)
+        try:
+            return DioState(
+                direction=int(fields["dir"], 16),
+                output=int(fields["out"], 16),
+                pins=int(fields["in"], 16),
+                pull=fields["pull"],
+            )
+        except (KeyError, ValueError) as exc:
+            raise DaqError(f"bad DIO reply: {reply}") from exc
+
+    def dio_status(self) -> DioState:
+        return self._dio_state(self.dio("status"))
+
+    def dio_read(self) -> int:
+        fields = self._dio_fields(self.dio("read"))
+        try:
+            return int(fields["in"], 16)
+        except (KeyError, ValueError) as exc:
+            raise DaqError("bad DIO READ reply") from exc
+
+    def dio_dir(self, mask: int) -> DioState:
+        return self._dio_state(self.dio(f"dir {int(mask):04x}"))
+
+    def dio_out(self, mask: int) -> DioState:
+        return self._dio_state(self.dio(f"out {int(mask):04x}"))
+
+    def dio_set(self, mask: int) -> DioState:
+        return self._dio_state(self.dio(f"set {int(mask):04x}"))
+
+    def dio_clr(self, mask: int) -> DioState:
+        return self._dio_state(self.dio(f"clr {int(mask):04x}"))
+
+    def dio_pull(self, mode: str) -> DioState:
+        return self._dio_state(self.dio(f"pull {mode}"))
+
+    def dio_reset(self) -> DioState:
+        return self._dio_state(self.dio("reset"))
 
     # -- receive -----------------------------------------------------------
 

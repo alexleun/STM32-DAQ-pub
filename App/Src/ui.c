@@ -7,6 +7,7 @@
 #include "app.h"
 #include "acq.h"
 #include "clock_sync.h"
+#include "dio.h"
 #include "main.h"
 #include "net_udp.h"
 #include "sig_gen.h"
@@ -131,6 +132,13 @@ static void ui_print_help(void)
     printf("  sig amp <counts>          peak amplitude 0-2047\r\n");
     printf("  sig offset <counts>       offset 0-4095\r\n");
     printf("  sig reset                 sine 1 kHz, output off\r\n");
+    printf("  dio [status]              DIO0-DIO15 state (PE0-PE15)\r\n");
+    printf("  dio dir <mask>            1=output, 0=input (16-bit hex)\r\n");
+    printf("  dio out <mask>            write the output latch\r\n");
+    printf("  dio set|clr <mask>        set or clear output latch bits\r\n");
+    printf("  dio read                  sample all 16 pin levels\r\n");
+    printf("  dio pull <down|up|none>   input pull mode\r\n");
+    printf("  dio reset                 all inputs, pull-down, latch 0\r\n");
 }
 
 static void ui_print_banner(void)
@@ -194,6 +202,11 @@ static void ui_print_detailed(void)
         char sig[96];
         (void)SigGen_Status(sig, sizeof(sig));
         printf("sig    : %s\r\n", sig + 4);
+    }
+    {
+        char dio[96];
+        (void)Dio_Status(dio, sizeof(dio));
+        printf("dio    : %s\r\n", dio + 4);
     }
 
     if (b != NULL)
@@ -420,6 +433,14 @@ static void ui_execute_command(void)
         char reply[160];
         (void)SigGen_Execute((cmd[3] == '\0') ? "" : (cmd + 4),
                              reply, sizeof(reply));
+        printf("%s\r\n", reply);
+    }
+    else if ((strcasecmp(cmd, "dio") == 0) ||
+             (strncasecmp(cmd, "dio ", 4u) == 0))
+    {
+        char reply[96];
+        (void)Dio_Execute((cmd[3] == '\0') ? "" : (cmd + 4),
+                          reply, sizeof(reply));
         printf("%s\r\n", reply);
     }
     else if (strncasecmp(cmd, "debug ", 6u) == 0)

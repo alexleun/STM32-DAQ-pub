@@ -31,6 +31,7 @@ Current pipeline:
 | HSE / SYSCLK | 8 MHz bypass / 72 MHz |
 | ADC inputs | A0=PA3 (IN3), A1=PC0 (IN10), A2=PC3 (IN13), A3=PF3 (ADC3_IN9), A4=PF5 (ADC3_IN15), A5=PF10 (ADC3_IN8), A6=PA5 (IN5), A7=PA6 (IN6), A8=PB1 (IN9), A9=PC2 (ADC3_IN12), A10=PF4 (ADC3_IN14), A11=PF6 (ADC3_IN4), A12=PF7 (ADC3_IN5), A13=PF8 (ADC3_IN6), A14=PF9 (ADC3_IN7) |
 | Bench signal | PA4 = DAC1_OUT1 signal generator (table + TIM6 + DMA1 Stream 5), off by default; `sig on` or `debug sig on` |
+| Digital I/O | GPIOE PE0-PE15 = DIO0-DIO15, 16-bit port; inputs pull-down after reset; 3.3 V CMOS only; `DIO` UDP/serial commands |
 | Internal ADC | VREFINT (IN17), temperature (IN18) |
 | Acquisition rate | 10 kHz trigger, 10 kSPS per channel, 170 kSPS aggregate (17 ch) |
 | Block / packet | 40 frames × 17 ch × u16 = 1360 B payload, 28 B header (protocol v4) |
@@ -265,6 +266,14 @@ Rules that keep it coherent:
   `debug sig on|off` is the 122.07 Hz triangle skew preset). CubeMX owns the DAC, TIM6 and
   the DMA request; do not add a second DMA init. The output buffer cannot reach
   the rails (about 61-4043 counts).
+- **Digital I/O is GPIOE PE0-PE15 = DIO0-DIO15.** CubeMX owns the boot state
+  (all 16 as `GPIO_Input` with pull-down, labels `DIO0`-`DIO15`); `App/Src/dio.c`
+  keeps the shadow state and reconfigures direction/pull with HAL at run time.
+  `Dio_Init()` is called from `App_Init()` after `MX_GPIO_Init()`. Write the output
+  latch before switching pins to output, keep `DIO RESET`/boot as all inputs
+  pull-down, and use 3.3 V CMOS only (no 5 V). Do not add a second GPIO init in
+  `acq.c` or another module. `DIO` commands are shared by UDP and the serial
+  console through `Dio_Execute()` and must not disturb streaming.
 - **Arduino digital D11 is PA7 = `RMII_CRS_DV`.** A jumper on it (for example to
   3V3) holds the PHY's CRS_DV line, so the link still reports up but no frames
   pass. Use the Morpho pins labelled PA5/PA6/PB1 for the A6-A8 inputs.
@@ -389,12 +398,14 @@ python tools\stream_lifecycle.py --board 192.168.1.51
 - CubeMX `load <file>` loads an MCU, not a `.ioc`; use `config load`.
 - CubeMX regeneration without a copied `Core/` and `LWIP/` would lose USER CODE
   and the MAC override. Always use `cubemx.cmd`.
-- CubeMX owns ADC1/TIM2/DMA2 and the PA3/PC0/PC3 analog pins. Do not add
-  peripheral init, NVIC setup or `TIM2_IRQHandler`/`DMA2_Stream0_IRQHandler` to
-  `App/Src/acq.c`: they are generated into `Core/Src/main.c`,
-  `Core/Src/stm32f7xx_hal_msp.c` and `Core/Src/stm32f7xx_it.c`, and duplicates
-  fail to link. Change acquisition settings in `DAQBoard.ioc` and regenerate.
-  See `docs/ADC_CONFIG.md`.
+- CubeMX owns ADC1/TIM2/DMA2, the PA3/PC0/PC3 analog pins and the initial
+  GPIOE DIO0-DIO15 configuration. Do not add peripheral init, NVIC setup or
+  `TIM2_IRQHandler`/`DMA2_Stream0_IRQHandler` to `App/Src/acq.c`: they are
+  generated into `Core/Src/main.c`, `Core/Src/stm32f7xx_hal_msp.c` and
+  `Core/Src/stm32f7xx_it.c`, and duplicates fail to link. Change acquisition
+  settings or DIO boot state in `DAQBoard.ioc` and regenerate. Runtime DIO
+  direction/pull changes belong in `App/Src/dio.c`; see `docs/ADC_CONFIG.md`
+  and `docs/PINOUT.md`.
 - On STM32F7, `ADC1.ScanConvMode` must be `ADC_SCAN_ENABLE`/`ADC_SCAN_DISABLE`
   in the `.ioc`. `ENABLE`/`DISABLE` imports once but is rejected on the next
   load, which aborts code generation with "IP not ready for code generation".

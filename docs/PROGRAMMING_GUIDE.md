@@ -147,6 +147,46 @@ print(client.status()["fault"])        # "none", "sync-clock" or "acq"
 The signal generator is the quickest way to inject a known waveform into the
 analog inputs (see [UDP_PROTOCOL.md](UDP_PROTOCOL.md#signal-generator-sig)).
 
+### Digital I/O (DIO0-DIO15)
+
+GPIOE PE0-PE15 is a 16-bit digital port. The board boots with all lines as
+inputs with pull-downs; configure direction before driving a line. Lines are
+3.3 V CMOS only (see [PINOUT.md](PINOUT.md#digital-io-port-dio0-dio15)).
+
+```python
+state = client.dio_status()
+print(state.direction, state.output, state.pins, state.pull)
+
+client.dio_dir(0x0001)                 # DIO0 output, DIO1-DIO15 inputs
+client.dio_out(0x0001)                 # DIO0 drives high
+client.dio_set(0x0002)                 # set latch bit 1
+client.dio_clr(0x0001)                 # clear latch bit 0
+print(client.dio_read())               # 16-bit physical pin sample
+client.dio_pull("up")                  # input pull: down, up or none
+client.dio_out(0x0001)                 # latch high, then DIO0
+client.dio_dir(0x0001)                 # drives high without a low glitch
+client.dio_reset()                     # all inputs, pull-down, latch 0
+
+client.dio("out 0005")                 # raw DIO command; raises DaqError on ERR DIO
+```
+
+The console and CLI share the same command grammar:
+
+```text
+dio
+dio dir 00ff
+dio out 0055
+dio set 0004
+dio clr 0001
+dio read
+dio pull up
+dio reset
+```
+
+`daq dio --board 192.168.1.51 dir 00ff` sends the same command from a terminal.
+`DIO` commands do not disturb an active sample stream. `client.dio()` raises
+`DaqError` with `ERR DIO` when a mask or pull value is refused.
+
 ---
 
 ## Part 4 — Shared clock from your program
@@ -216,8 +256,9 @@ is a complete, dependency-free implementation. Outline:
 4. `flags` bit 0 = stream active, bit 1 = `sync_tick` valid, bits 2-3 = clock
    role (0 standalone, 1 master, 2 slave).
 
-Full field table, commands (`SYNC ...`, `SIG ...`, `RATE ...`), errors and
-legacy versions: [UDP_PROTOCOL.md](UDP_PROTOCOL.md). The same parser is in
+Control commands also include `SYNC ...`, `SIG ...`, `DIO ...` and `RATE ...`;
+the full field table, replies, errors and legacy versions are in
+[UDP_PROTOCOL.md](UDP_PROTOCOL.md). The same parser is in
 `stm32daq.protocol` (`decode_packet`, `parse_header`, `unpack_frames`).
 
 ---
@@ -235,6 +276,7 @@ Application code lives in `App/`; hardware configuration lives in
 | `App/Src/clock_sync.c` | shared clock roles, tick counter, SYNC pulse, EXTI handlers |
 | `App/Src/net_udp.c` | UDP control commands (`udp_recv_cb`) and the v5 data packet |
 | `App/Src/sig_gen.c` | PA4 DAC table + TIM6/DMA waveform generator and `SIG` commands |
+| `App/Src/dio.c` | GPIOE 16-bit digital I/O, safe state and `DIO` command parser |
 | `App/Src/ui.c` | LEDs, serial banner/dashboard, console commands, button |
 
 The main loop runs `MX_LWIP_Process()`, drains up to four blocks from the ring

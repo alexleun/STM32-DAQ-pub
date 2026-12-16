@@ -59,6 +59,19 @@ def test_sig(sim: Simulator, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["sig", *base_args(sim), "freq", "0.5"]) == 1
 
 
+def test_dio(sim: Simulator, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["dio", *base_args(sim)]) == 0
+    assert "DIO dir=0000 out=0000 in=0000 pull=down" in capsys.readouterr().out
+    assert cli.main(["dio", *base_args(sim), "dir", "0001"]) == 0
+    assert "OK DIO dir=0001" in capsys.readouterr().out
+    assert cli.main(["dio", *base_args(sim), "out", "0001"]) == 0
+    assert "out=0001 in=0001" in capsys.readouterr().out
+    assert cli.main(["dio", *base_args(sim), "read"]) == 0
+    assert "DIO in=0001" in capsys.readouterr().out
+    assert cli.main(["dio", *base_args(sim), "out", "10000"]) == 1
+    assert "ERR DIO" in capsys.readouterr().err
+
+
 def test_capture_channels(sim: Simulator, tmp_path: Path) -> None:
     code = cli.main(
         [

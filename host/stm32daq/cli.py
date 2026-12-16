@@ -278,6 +278,20 @@ def cmd_sig(args: argparse.Namespace) -> int:
         client.close()
 
 
+def cmd_dio(args: argparse.Namespace) -> int:
+    client = _client(args)
+    try:
+        reply = client.dio(" ".join(args.arguments))
+        print(reply)
+        return 0
+    except DaqError as exc:
+        message = str(exc)
+        print(message if message.startswith("ERR") else f"ERR {message}", file=sys.stderr)
+        return 1
+    finally:
+        client.close()
+
+
 def cmd_ui(args: argparse.Namespace) -> int:
     # In a packaged install the CLI deliberately does not carry Qt; if the
     # window executable sits beside it, hand the request over instead.
@@ -376,6 +390,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="on, off, wave <name>, freq <hz>, amp <counts>, offset <counts>, reset",
     )
     sig.set_defaults(func=cmd_sig)
+
+    dio = subparsers.add_parser("dio", help="control the 16-bit digital I/O port")
+    _add_common(dio)
+    dio.add_argument(
+        "arguments",
+        nargs="*",
+        help="status, dir <mask>, out <mask>, set <mask>, clr <mask>, read, pull <mode>, reset",
+    )
+    dio.set_defaults(func=cmd_dio)
 
     ui = subparsers.add_parser("ui", help="open the window")
     _add_common(ui)

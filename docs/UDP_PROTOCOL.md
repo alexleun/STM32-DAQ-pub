@@ -25,6 +25,7 @@ or no terminator.
 | `RATE <hz>` | `OK RATE <hz>` | Select the trigger rate (standalone/master only) |
 | `SYNC ...` | `SYNC ...` / `OK SYNC ...` | Shared clock: role, arm, status, rate |
 | `SIG ...` | `SIG ...` / `OK SIG ...` | Control the PA4 test-signal generator |
+| `DIO ...` | `DIO ...` / `OK DIO ...` / `ERR DIO` | Control the 16-bit GPIOE digital I/O port |
 | anything else | `ERR UNKNOWN` | No state change |
 
 A `START` received while the Ethernet link is down returns `ERR LINK DOWN` and
@@ -84,6 +85,44 @@ one-way ramp. The skew preset is a triangle at 122.07 Hz, 2047 amplitude and
 1 MSPS.
 
 Only PA4 is available: DAC1_OUT2 is PA5, which is analog input A6 on this board.
+
+### Digital I/O (`DIO`)
+
+GPIOE is a 16-bit digital I/O port: DIO0-DIO15 are PE0-PE15 (mask bit 0 =
+PE0, bit 15 = PE15). The pins are 3.3 V CMOS only; see
+[PINOUT.md](PINOUT.md#digital-io-port-dio0-dio15) for header locations. Boot
+and reset leave all 16 lines as inputs with pull-down and a zero output latch.
+Masks are one to four hexadecimal digits with an optional `0x` prefix; invalid
+commands or masks return `ERR DIO` and change nothing.
+
+| Command | Reply | Effect |
+|---|---|---|
+| `DIO` / `DIO STATUS` | `DIO dir=<d> out=<o> in=<i> pull=<p>` | Query direction, output latch, pin sample and input pull |
+| `DIO DIR <mask>` | `OK DIO dir=<d> out=<o> in=<i> pull=<p>` | Set direction: 1 = output, 0 = input |
+| `DIO OUT <mask>` | `OK DIO ...` | Replace the 16-bit output latch |
+| `DIO SET <mask>` / `DIO CLR <mask>` | `OK DIO ...` | Set or clear masked output-latch bits |
+| `DIO READ` | `DIO in=<i>` | Sample all 16 physical pin levels |
+| `DIO PULL <down\|up\|none>` | `OK DIO ...` | Select the internal pull for input lines |
+| `DIO RESET` | `OK DIO dir=0000 out=0000 in=<i> pull=down` | All inputs, pull-down, latch zero |
+
+`<d>`, `<o>` and `<i>` are four lowercase hex digits. `in` reflects the
+physical pins, including output pins read back from the pad. Changing the
+output latch never changes direction; switching a line to output immediately
+drives its current latch bit. `DIO` commands are accepted while streaming and
+do not stop, restart or renumber the sample stream. Example:
+
+```text
+DIO OUT 0001
+OK DIO dir=0000 out=0001 in=0001 pull=down
+DIO DIR 0001
+OK DIO dir=0001 out=0001 in=0001 pull=down
+DIO PULL up
+OK DIO dir=0001 out=0001 in=ffff pull=up
+DIO READ
+DIO in=ffff
+DIO OUT 10000
+ERR DIO
+```
 
 ### Discovery (`HELLO`)
 

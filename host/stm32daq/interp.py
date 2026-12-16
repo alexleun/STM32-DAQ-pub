@@ -22,6 +22,8 @@ sync arm                  pulse SYNC on the master and latch the tick
 sync rate <hz>            set or label the shared clock rate
 sig [args]                PA4 signal generator: status, on, off, wave,
                           freq, amp, offset, reset
+dio [args]                16-bit DIO: status, dir, out, set, clr, read,
+                          pull, reset (16-bit hex masks)
 stream start|stop         start or stop sample streaming
 capture [start] [secs]    start a recording, optionally auto-stop
 capture stop              stop the recording
@@ -69,6 +71,8 @@ class Interpreter:
                 return self._rate(parts[1:])
             if command == "sig":
                 return self._sig(parts[1:])
+            if command == "dio":
+                return self._dio(parts[1:])
             if command == "sync":
                 return self._sync(parts[1:])
             if command == "stream":
@@ -130,6 +134,9 @@ class Interpreter:
 
     def _sig(self, arguments: list[str]) -> str:
         return self.client.sig(" ".join(arguments))
+
+    def _dio(self, arguments: list[str]) -> str:
+        return self.client.dio(" ".join(arguments))
 
     def _sync(self, arguments: list[str]) -> str:
         action = arguments[0].lower() if arguments else "status"

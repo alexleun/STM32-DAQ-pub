@@ -21,6 +21,7 @@ class StubClient:
         self.hello_calls = 0
         self.callbacks = []
         self.sig_calls: list[str] = []
+        self.dio_calls: list[str] = []
 
     def hello(self):
         self.hello_calls += 1
@@ -45,6 +46,14 @@ class StubClient:
     def sig(self, arguments: str = "") -> str:
         self.sig_calls.append(arguments)
         return "OK SIG state=off wave=sine freq=1000.000 amp=1241 offset=2048"
+
+    def dio(self, arguments: str = "") -> str:
+        self.dio_calls.append(arguments)
+        if "10000" in arguments:
+            raise DaqError("ERR DIO")
+        if arguments in ("", "status"):
+            return "DIO dir=0000 out=0000 in=0000 pull=down"
+        return "OK DIO dir=0000 out=0000 in=0000 pull=down"
 
     def snapshot(self) -> ClientStats:
         return ClientStats(
@@ -137,3 +146,12 @@ def test_sig_forwards_arguments(tmp_path: Path) -> None:
     assert client.sig_calls == ["freq 500"]
     assert client.sig_calls != []
     assert "sig" in interp.execute("help")
+
+
+def test_dio_forwards_arguments_and_errors(tmp_path: Path) -> None:
+    interp, client, _ = make_interpreter(tmp_path)
+    assert interp.execute("dio") == "DIO dir=0000 out=0000 in=0000 pull=down"
+    assert interp.execute("dio dir 00ff").startswith("OK DIO")
+    assert client.dio_calls == ["", "dir 00ff"]
+    assert interp.execute("dio out 10000") == "ERR DIO"
+    assert "dio" in interp.execute("help")

@@ -10,6 +10,7 @@
 
 #include "acq.h"
 #include "clock_sync.h"
+#include "dio.h"
 #include "lwip.h"
 #include "main.h"
 #include "net_udp.h"
@@ -46,6 +47,10 @@ void App_Init(UART_HandleTypeDef *huart)
     /* The role decides the trigger source, so it is applied before the ADC
        and timer start. */
     (void)ClockSync_Init();
+
+    /* CubeMX has configured PE0-PE15 as pull-down inputs; sync the DIO shadow
+       and latch to the safe state. */
+    Dio_Init();
 
     (void)Acq_Init();
 

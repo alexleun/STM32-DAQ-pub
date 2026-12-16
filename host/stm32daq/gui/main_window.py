@@ -29,6 +29,7 @@ from ..sim import Simulator
 from .channels import ChannelPanel
 from .config import AppConfig, load as load_config, save as save_config
 from .console import ConsolePane
+from .dio import DioDialog
 from .netcheckdialog import NetworkDialog
 from .numeric import NumericPanel
 from .scaling import ChannelScalingDialog
@@ -61,6 +62,8 @@ class BoardSession:
     clock_offset: int | None = None
     clock_master: str | None = None
     clock_armed: bool = False
+    dio_text: str = "dio=-"
+    dio_tip: str = "Connect to a board to read DIO status"
 
 
 class RecordDialog(QDialog):
@@ -261,6 +264,11 @@ class MainWindow(QMainWindow):
         self.act_signal.setToolTip("Configure the PA4 test signal on the active board")
         self.act_signal.triggered.connect(self._open_signal)
         tools_menu.addAction(self.act_signal)
+        self.act_dio = QAction("Digital I/O...", self)
+        self.act_dio.setToolTip("Configure the 16-bit DIO0-DIO15 port on the active board")
+        self.act_dio.triggered.connect(self._open_dio)
+        tools_menu.addAction(self.act_dio)
+        self._dio_dialog: DioDialog | None = None
 
         clock_menu = self.menuBar().addMenu("&Clock")
         self._role_actions: dict[str, QAction] = {}
@@ -339,13 +347,14 @@ class MainWindow(QMainWindow):
 
         self._labels: dict[str, QLabel] = {}
         for key in (
-            "pps", "lost", "invalid", "skip", "rate", "clock", "offset", "vref", "temp",
-            "phy", "rec",
+            "pps", "lost", "invalid", "skip", "rate", "clock", "offset", "dio",
+            "vref", "temp", "phy", "rec",
         ):
             label = QLabel(f"{key}=-")
             label.setMinimumWidth(70)
             self.statusBar().addPermanentWidget(label)
             self._labels[key] = label
+        self._labels["dio"].setToolTip("Connect to a board to read DIO status")
 
     # -- connection --------------------------------------------------------
 
@@ -462,6 +471,9 @@ class MainWindow(QMainWindow):
         self.session = session.session
         self.interpreter = session.interpreter
         self.console.set_interpreter(session.interpreter)
+        if self._dio_dialog is not None:
+            self._dio_dialog.set_sender(session.client.dio)
+            self._dio_dialog.refresh()
 
         if session.trend is not None:
             self.trend = session.trend
@@ -516,6 +528,7 @@ class MainWindow(QMainWindow):
         if role_action is not None:
             role_action.setChecked(True)
         self._update_clock_label()
+        self._update_dio_label()
         self._update_actions()
 
     def _connect_clicked(self) -> None:
@@ -724,6 +737,19 @@ class MainWindow(QMainWindow):
         else:
             self._labels["offset"].setText(f"offset={entry.clock_offset:+d}")
 
+    def _update_dio_label(self) -> None:
+        entry = (
+            self.boards.get(self.active_board)
+            if self.active_board is not None
+            else None
+        )
+        if entry is None:
+            self._labels["dio"].setText("dio=-")
+            self._labels["dio"].setToolTip("Connect to a board to read DIO status")
+            return
+        self._labels["dio"].setText(entry.dio_text)
+        self._labels["dio"].setToolTip(entry.dio_tip)
+
     def _mark_tab_fault(self, board: str, faulted: bool) -> None:
         for row in range(self.tabs.count()):
             if self.tabs.tabData(row) != board:
@@ -907,6 +933,7 @@ class MainWindow(QMainWindow):
         if self.client is None:
             self._labels["phy"].setText("phy=-")
             self._labels["skip"].setText("skip=-")
+            self._update_dio_label()
             return
         try:
             fields = self.client.status()
@@ -920,6 +947,18 @@ class MainWindow(QMainWindow):
         entry = self.boards.get(board) if board else None
         if entry is None:
             return
+        try:
+            dio_state = self.client.dio_status()
+        except DaqError:
+            entry.dio_text = "dio=-"
+            entry.dio_tip = "DIO status unavailable (firmware may predate the DIO port)"
+        else:
+            entry.dio_text = (
+                f"dio dir={dio_state.direction:04x} out={dio_state.output:04x} "
+                f"in={dio_state.pins:04x} pull={dio_state.pull}"
+            )
+            entry.dio_tip = "GPIOE PE0-PE15; click Tools → Digital I/O... to change"
+        self._update_dio_label()
         entry.clock_role = fields.get("clock", entry.clock_role)
         try:
             entry.clock_tick = int(fields.get("tick", entry.clock_tick))
@@ -1022,6 +1061,31 @@ class MainWindow(QMainWindow):
         self._notify(
             f"signal generator: {current['wave']} {current['freq']:.3f} Hz"
         )
+
+    def _open_dio(self) -> None:
+        client = self.client
+        if client is None:
+            self._notify("Connect to a board first")
+            return
+        if self._dio_dialog is None:
+            dialog = DioDialog(
+                client.dio, parent=self, on_changed=self._poll_status
+            )
+            dialog.setAttribute(Qt.WA_DeleteOnClose, True)
+            dialog.finished.connect(self._dio_closed)
+            self._dio_dialog = dialog
+        else:
+            dialog = self._dio_dialog
+            dialog.set_sender(client.dio)
+            dialog.refresh()
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _dio_closed(self, _result: int = 0) -> None:
+        self._dio_dialog = None
+        if self.client is not None:
+            self._poll_status()
 
     def _format_text(self, index: int, raw: int, frame=None) -> str:
         canonical = self._names[index] if 0 <= index < len(self._names) else ""
