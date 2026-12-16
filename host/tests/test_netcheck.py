@@ -70,4 +70,4 @@ def test_scan_finds_simulator_on_loopback() -> None:
         )
     assert len(found) == 1
     assert found[0].channels == 17
-    assert found[0].proto == 4
+    assert found[0].proto == 5

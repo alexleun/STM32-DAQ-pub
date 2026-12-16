@@ -35,7 +35,8 @@ typedef struct
 void AcqRing_Init(AcqRing *ring);
 
 /** Producer side; safe to call from the DMA ISR. */
-bool AcqRing_Push(AcqRing *ring, const uint16_t *samples, uint32_t timestamp_ms);
+bool AcqRing_Push(AcqRing *ring, const uint16_t *samples, uint32_t sync_tick,
+                  uint32_t timestamp_ms);
 
 /** Consumer side; copies the oldest block and frees its slot. */
 bool AcqRing_Pop(AcqRing *ring, AcqBlock *out);

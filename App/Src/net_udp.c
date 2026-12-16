@@ -2,9 +2,9 @@
  * @file    net_udp.c
  * @brief   Raw-API UDP control plane and sample stream.
  *
- * Control: UDP port 5000, ASCII START/STOP/STATUS/HELLO/RATE, replies to the
- *          sender. Data: 28-byte header + one 40-frame x 17-channel block
- *          (protocol v4), sent to <sender>:5001.
+ * Control: UDP port 5000, ASCII START/STOP/STATUS/HELLO/RATE/SYNC, replies to
+ *          the sender. Data: 32-byte header + one 40-frame x 17-channel block
+ *          (protocol v5), sent to <sender>:5001.
  */
 #include "net_udp.h"
 
@@ -13,6 +13,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "clock_sync.h"
 #include "main.h"
 #include "sig_gen.h"
 #include "lwip/ip_addr.h"
@@ -35,14 +36,20 @@ typedef struct __attribute__((packed))
     uint16_t frames;
     uint16_t payload_bytes;
     uint16_t crc16;
+    uint32_t sync_tick;     /* v5: trigger count of the block's last frame */
 } DaqHeader;
 
-_Static_assert(sizeof(DaqHeader) == 28u, "DAQ header must be 28 bytes");
+_Static_assert(sizeof(DaqHeader) == 32u, "DAQ header must be 32 bytes");
 _Static_assert(sizeof(DaqHeader) + ACQ_BLOCK_SAMPLES * sizeof(uint16_t) <= 1472u,
                "DAQ datagram must fit one Ethernet frame without IP fragmentation");
 
-#define NET_PROTOCOL_VERSION    4u
+#define NET_PROTOCOL_VERSION    5u
 #define NET_FIRMWARE_VERSION    "1.0.0"
+
+/* flags: bit 0 = streaming, bit 1 = sync_tick valid, bits 2-3 = clock role. */
+#define NET_FLAG_STREAMING      0x0001u
+#define NET_FLAG_TICK_VALID     0x0002u
+#define NET_FLAG_ROLE_SHIFT     2u
 
 /* HELLO is one datagram: an identity line, one line per channel and CHEND.
    17 short lines fit comfortably; the builder truncates rather than emitting a
@@ -113,6 +120,21 @@ static uint16_t crc16_ccitt(const uint8_t *data, uint32_t len)
     return crc;
 }
 
+/* Token-safe fault name for STATUS; the host watches for sync-clock. */
+static const char *net_fault_name(void)
+{
+    const char *reason;
+
+    if (!Acq_HasFault())
+    {
+        return "none";
+    }
+
+    reason = Acq_GetFaultReason();
+    return ((reason != NULL) && (strcmp(reason, "SYNC CLOCK") == 0)) ? "sync-clock"
+                                                                     : "acq";
+}
+
 static void send_reply(const ip_addr_t *addr, uint16_t port, const char *msg)
 {
     const size_t len = strlen(msg);
@@ -139,11 +161,12 @@ static uint16_t hello_build(void)
 
     n = snprintf(s_hello, sizeof(s_hello),
                  "HELLO stm32-daq fw=%s proto=%u ch=%u frames=%u rate=%lu "
-                 "board=%s up=%lus",
+                 "board=%s clock=%s up=%lus",
                  NET_FIRMWARE_VERSION, (unsigned)NET_PROTOCOL_VERSION,
                  (unsigned)ACQ_CHANNELS, (unsigned)ACQ_BLOCK_FRAMES,
                  (unsigned long)Acq_GetRate(),
                  ip4addr_ntoa(netif_ip4_addr(&gnetif)),
+                 ClockSync_RoleName(ClockSync_Role()),
                  (unsigned long)(HAL_GetTick() / 1000u));
     if (n < 0)
     {
@@ -285,7 +308,8 @@ void Net_SendBlock(const AcqBlock *block)
     memcpy(header.magic, "DAQ1", 4u);
     header.version = NET_PROTOCOL_VERSION;
     header.header_len = (uint8_t)sizeof(header);
-    header.flags = 0x0001u;
+    header.flags = (uint16_t)(NET_FLAG_STREAMING | NET_FLAG_TICK_VALID |
+                              ((uint16_t)ClockSync_Role() << NET_FLAG_ROLE_SHIFT));
     header.sequence = s_sequence;
     header.timestamp_ms = block->timestamp_ms;
     header.sample_rate_hz = Acq_GetRate();
@@ -294,6 +318,7 @@ void Net_SendBlock(const AcqBlock *block)
     header.payload_bytes = (uint16_t)sizeof(block->samples);
     header.crc16 = crc16_ccitt((const uint8_t *)block->samples,
                                (uint32_t)sizeof(block->samples));
+    header.sync_tick = block->sync_tick;
 
     const uint16_t total = (uint16_t)(sizeof(header) + sizeof(block->samples));
     struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, total, PBUF_RAM);
@@ -422,16 +447,20 @@ static void udp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p,
     }
     else if (strcasecmp(cmd, "STATUS") == 0)
     {
-        char reply[160];
+        char reply[200];
         (void)snprintf(reply, sizeof(reply),
-                       "STATUS link=%s stream=%s tx=%lu skip=%lu channels=%u rate=%lu port=%u",
+                       "STATUS link=%s stream=%s tx=%lu skip=%lu channels=%u "
+                       "rate=%lu port=%u clock=%s tick=%lu fault=%s",
                        Net_IsLinkUp() ? "up" : "down",
                        Net_IsStreaming() ? "on" : "off",
                        (unsigned long)s_tx_packets,
                        (unsigned long)s_skipped,
                        (unsigned)ACQ_CHANNELS,
                        (unsigned long)Acq_GetRate(),
-                       (unsigned)s_dest_port);
+                       (unsigned)s_dest_port,
+                       ClockSync_RoleName(ClockSync_Role()),
+                       (unsigned long)ClockSync_Tick(),
+                       net_fault_name());
         send_reply(addr, port, reply);
     }
     else if ((strcasecmp(cmd, "HELLO") == 0) || (strcasecmp(cmd, "INFO") == 0))
@@ -452,7 +481,11 @@ static void udp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p,
             end++;
         }
 
-        if (s_streaming)
+        if (ClockSync_Role() == CLOCK_ROLE_SLAVE)
+        {
+            send_reply(addr, port, "ERR RATE (the master owns the rate)");
+        }
+        else if (s_streaming)
         {
             send_reply(addr, port, "ERR RATE BUSY");
         }
@@ -468,6 +501,14 @@ static void udp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p,
                            (unsigned long)Acq_GetRate());
             send_reply(addr, port, reply);
         }
+    }
+    else if ((strcasecmp(cmd, "SYNC") == 0) ||
+             (strncasecmp(cmd, "SYNC ", 5u) == 0))
+    {
+        char reply[200];
+        (void)ClockSync_Execute((cmd[4] == '\0') ? "" : (cmd + 5), reply,
+                                sizeof(reply));
+        send_reply(addr, port, reply);
     }
     else if ((strcasecmp(cmd, "SIG") == 0) ||
              (strncasecmp(cmd, "SIG ", 4u) == 0))

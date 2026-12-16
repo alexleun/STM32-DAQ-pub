@@ -37,6 +37,7 @@
  */
 #include "acq.h"
 #include "acq_ring.h"
+#include "clock_sync.h"
 #include "main.h"
 
 #include <string.h>
@@ -139,6 +140,7 @@ static bool acq_fail(const char *reason)
     s_fault = true;
     s_fault_reason = reason;
     s_running = false;
+    ClockSync_AcquisitionStopped();
     acq_stop_hardware();
     return false;
 }
@@ -203,6 +205,14 @@ bool Acq_Init(void)
         return false;
     }
 
+    return Acq_Start();
+}
+
+bool Acq_Start(void)
+{
+    s_adc1_ready[0] = s_adc1_ready[1] = false;
+    s_adc3_ready[0] = s_adc3_ready[1] = false;
+
     /* ADC3 first so its DMA is armed before ADC1 completes its first scan. */
     if (HAL_ADC_Start_DMA(&hadc3, (uint32_t *)(void *)s_adc3_buffer,
                           ACQ_ADC3_TOTAL_SAMPLES) != HAL_OK)
@@ -216,13 +226,23 @@ bool Acq_Init(void)
         return acq_fail("ADC DMA start");
     }
 
-    if (HAL_TIM_Base_Start_IT(&htim2) != HAL_OK)
+    /* A slave is triggered by the clock edge, so its own timer must stay off. */
+    if ((ClockSync_Role() != CLOCK_ROLE_SLAVE) &&
+        (HAL_TIM_Base_Start_IT(&htim2) != HAL_OK))
     {
         return acq_fail("TIM2 start");
     }
 
     s_running = true;
+    ClockSync_AcquisitionStarted();
     return true;
+}
+
+void Acq_Stop(void)
+{
+    s_running = false;
+    ClockSync_AcquisitionStopped();
+    acq_stop_hardware();
 }
 
 bool Acq_PopBlock(AcqBlock *out)
@@ -312,6 +332,7 @@ bool Acq_SetRate(uint32_t hz)
     __HAL_TIM_SET_COUNTER(&htim2, 0u);
 
     s_rate_hz = hz;
+    ClockSync_OnRateChanged(hz);
     return true;
 }
 
@@ -325,12 +346,34 @@ const char *Acq_GetFaultReason(void)
     return s_fault_reason;
 }
 
-void Acq_TestFault(const char *reason)
+void Acq_RaiseFault(const char *reason)
 {
     s_fault = true;
-    s_fault_reason = (reason != NULL) ? reason : "TEST fault";
+    s_fault_reason = (reason != NULL) ? reason : "fault";
     s_running = false;
+    ClockSync_AcquisitionStopped();
     acq_stop_hardware();
+}
+
+void Acq_TestFault(const char *reason)
+{
+    Acq_RaiseFault((reason != NULL) ? reason : "TEST fault");
+}
+
+void Acq_TriggerFromISR(void)
+{
+    if (!s_running || s_fault)
+    {
+        return;
+    }
+
+    /* Count the trigger before arming the converters so a published block's
+       sync_tick names the frame it ends with. The master also emits SYNC from
+       here, on the same event as its own conversion. */
+    ClockSync_OnTrigger();
+
+    ADC3->CR2 |= ADC_CR2_SWSTART;
+    ADC1->CR2 |= ADC_CR2_SWSTART;
 }
 
 /* ---- Pairing, merge and publication ------------------------------------- */
@@ -363,7 +406,7 @@ static void acq_try_publish(uint32_t half)
     s_adc3_ready[half] = false;
 
     acq_merge_half(half);
-    (void)AcqRing_Push(&s_ring, s_merge, HAL_GetTick());
+    (void)AcqRing_Push(&s_ring, s_merge, ClockSync_Tick(), HAL_GetTick());
 }
 
 static void acq_adc1_half_done(uint32_t half)
@@ -441,9 +484,8 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
     if ((htim->Instance == TIM2) && s_running && !s_fault)
     {
-        /* Start the next sequences. Using SWSTART from the timer ISR is
-           deterministic and avoids depending on the TIM2 TRGO routing. */
-        ADC3->CR2 |= ADC_CR2_SWSTART;
-        ADC1->CR2 |= ADC_CR2_SWSTART;
+        /* Standalone and master roles use the internal timer. A slave's TIM2 is
+           not started, so its clock edge drives Acq_TriggerFromISR instead. */
+        Acq_TriggerFromISR();
     }
 }

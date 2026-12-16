@@ -9,6 +9,7 @@
 #include "app.h"
 
 #include "acq.h"
+#include "clock_sync.h"
 #include "lwip.h"
 #include "main.h"
 #include "net_udp.h"
@@ -41,6 +42,10 @@ void App_Init(UART_HandleTypeDef *huart)
 
     /* Unbuffered stdout so log lines appear immediately on the VCP. */
     (void)setvbuf(stdout, NULL, _IONBF, 0);
+
+    /* The role decides the trigger source, so it is applied before the ADC
+       and timer start. */
+    (void)ClockSync_Init();
 
     (void)Acq_Init();
 
@@ -89,6 +94,7 @@ void App_Loop(void)
         SigGen_Stop();
     }
 
+    ClockSync_Loop();
     UI_Loop();
 }
 

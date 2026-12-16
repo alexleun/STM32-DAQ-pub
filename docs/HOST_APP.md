@@ -80,6 +80,7 @@ All commands accept `--board`, `--port` and `--data-port`.
 | `daq monitor [--seconds N]` | live packet/frame counters every 2 s |
 | `daq capture --seconds N` | record a session; `--out`, `--run-name`, `--operator`, `--note`, `--channels A0,A2` |
 | `daq rate --hz N` | set the trigger rate (10000/5000/2000/1000) |
+| `daq sync [status|role <r>|arm|rate <hz>]` | shared clock role, arming and latch |
 | `daq sig [args]` | control the PA4 signal generator (`on`, `off`, `wave`, `freq`, `amp`, `offset`, `reset`) |
 | `daq ui` | open the window |
 
@@ -250,6 +251,38 @@ Allow inbound UDP 5001-5010 in Windows Firewall, not just 5001; the network
 dialog produces the range rule. Firmware built before `START <port>` only
 understands port 5001, so it can only be the first board.
 
+### Shared clock (sample-aligned boards)
+
+Two boards that are wired CLK/SYNC/GND (see
+[BOARDS.md](BOARDS.md#shared-clock-wiring)) can sample on the same instants, not
+merely at the same rate. The window exposes this under **Clock**:
+
+1. Select a board's tab and choose **Clock → Master**; on the other choose
+   **Clock → Slave**. A role change stops that board's stream and restarts
+   acquisition with counters reset, so do it before a run.
+2. Press **Clock → Arm sync**. The host commands the master to pulse SYNC at its
+   next trigger, then reads every board's latched trigger count and computes
+   `offset = master_tick - slave_tick`.
+3. The status bar shows `clock=<role> tick=<n>` for the active board and
+   `offset=<n>` in ticks once armed. A board that does not latch a fresh value is
+   named in the error line and no offset is claimed for it.
+
+The overlay uses each board's own capture-relative time until the offset is
+applied. With an arm the captures are sample-aligned: every v5 CSV row carries a
+`tick` column, and adding the board's `offset_ticks` from `meta.json` maps a slave
+row onto the master's sample axis. `meta.json` records a `clock` object with the
+role, master address, armed flag, latched tick and offset.
+
+A slave that loses the clock shows a red `clock=` chip, its tab gains a `!`, and
+the console reports `FAULT: SYNC CLOCK`. Only that board stops; the master and
+any other boards keep streaming and recording. Reconnect the wire and reset the
+board to clear the fault.
+
+**Clock limits:** the offset is a 32-bit count that wraps after about 119 hours
+at 10 kHz; alignment is modulo 2^32. A board reset clears its tick, so re-arm
+after any reset. Roles are stored in an RTC backup register and survive a reset;
+set `Standalone` to take a board off the bus.
+
 Regenerate the screenshot above with the demo board:
 
 ```bat
@@ -312,6 +345,8 @@ answered but no data (firewall), and no host adapter on the board's subnet
 | `invalid` | packets that failed the header or CRC check; turns red |
 | `skip` | the board's own transmit-skip counter from `STATUS` |
 | `rate` | sample rate reported in the packet header |
+| `clock` | clock role and trigger tick; turns red on `SYNC CLOCK` |
+| `offset` | this board's tick offset to the master after an arm |
 | `phy` | link state reported by the board (`up`/`down`) |
 | `vref` | VREFINT raw count, used for the VDDA and temperature estimate |
 | `temp` | internal die temperature in °C (see the offset above) |

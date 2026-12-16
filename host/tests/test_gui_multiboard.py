@@ -179,8 +179,8 @@ def test_boards_keep_independent_view_and_log(
         header_a = next(csv.reader(handle))
     with open(folder_b / "data.csv", encoding="utf-8", newline="") as handle:
         header_b = next(csv.reader(handle))
-    assert header_a == ["time_s", "sequence", "frame", *[n for n in names_a if n != "A1"]]
-    assert header_b == ["time_s", "sequence", "frame", *[n for n in names_b if n != "A3"]]
+    assert header_a == ["time_s", "sequence", "frame", "tick", *[n for n in names_a if n != "A1"]]
+    assert header_b == ["time_s", "sequence", "frame", "tick", *[n for n in names_b if n != "A3"]]
 
     meta_a = json.loads((folder_a / "meta.json").read_text(encoding="utf-8"))
     meta_b = json.loads((folder_b / "meta.json").read_text(encoding="utf-8"))

@@ -59,6 +59,7 @@ void Error_Handler(void);
 /* Private defines -----------------------------------------------------------*/
 #define USER_Btn_Pin GPIO_PIN_13
 #define USER_Btn_GPIO_Port GPIOC
+#define USER_Btn_EXTI_IRQn EXTI15_10_IRQn
 #define A3_Pin GPIO_PIN_3
 #define A3_GPIO_Port GPIOF
 #define A10_Pin GPIO_PIN_4
@@ -85,6 +86,9 @@ void Error_Handler(void);
 #define A9_GPIO_Port GPIOC
 #define A2_Pin GPIO_PIN_3
 #define A2_GPIO_Port GPIOC
+#define CLK_Pin GPIO_PIN_0
+#define CLK_GPIO_Port GPIOA
+#define CLK_EXTI_IRQn EXTI0_IRQn
 #define RMII_REF_CLK_Pin GPIO_PIN_1
 #define RMII_REF_CLK_GPIO_Port GPIOA
 #define RMII_MDIO_Pin GPIO_PIN_2
@@ -105,6 +109,9 @@ void Error_Handler(void);
 #define LD1_GPIO_Port GPIOB
 #define A8_Pin GPIO_PIN_1
 #define A8_GPIO_Port GPIOB
+#define SYNC_Pin GPIO_PIN_14
+#define SYNC_GPIO_Port GPIOF
+#define SYNC_EXTI_IRQn EXTI15_10_IRQn
 #define RMII_TXD1_Pin GPIO_PIN_13
 #define RMII_TXD1_GPIO_Port GPIOB
 #define LD3_Pin GPIO_PIN_14

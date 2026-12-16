@@ -87,6 +87,7 @@ class Session:
         operator: str = "",
         note: str = "",
         channels: list[str] | None = None,
+        clock: dict | None = None,
     ) -> Path:
         with self._lock:
             if self._recording:
@@ -118,7 +119,9 @@ class Session:
             self._frames = 0
 
             recorder = Recorder(CsvSink(self.capture_root, flush_interval=self.flush_interval))
-            recorder.open(self._build_meta(device, run_name, operator, note, selected, indices))
+            recorder.open(
+                self._build_meta(device, run_name, operator, note, selected, indices, clock)
+            )
             self._recorder = recorder
             self._recording = True
 
@@ -190,7 +193,23 @@ class Session:
         note: str,
         selected: list[str],
         indices: list[int],
+        clock: dict | None = None,
     ) -> dict:
+        shared_clock = {
+            "role": getattr(device, "clock_role", "standalone"),
+            "master": None,
+            "armed": False,
+            "latched_tick": None,
+            "offset_ticks": None,
+        }
+        if clock:
+            shared_clock.update(clock)
+
+        columns = ["time_s", "sequence", "frame"]
+        if getattr(device, "proto", 0) >= 5:
+            columns.append("tick")
+        columns.extend(selected)
+
         return {
             "board": {
                 "address": self.client.board,
@@ -218,8 +237,9 @@ class Session:
             .isoformat(timespec="seconds"),
             "t0_board_ms": None,
             "status": "recording",
+            "clock": shared_clock,
             "csv": {
-                "columns": ["time_s", "sequence", "frame", *selected],
+                "columns": columns,
                 "indices": indices,
             },
             "counts": {},

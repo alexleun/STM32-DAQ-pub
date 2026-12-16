@@ -1,9 +1,9 @@
 """Wire format for the STM32-DAQ UDP protocol.
 
-One data packet is a 28-byte little-endian header followed by frame-major,
-unsigned 16-bit samples. Versions 1-4 differ only in channel count and block
-size; the header is identical, so the decoder reads the layout from the header
-and falls back to a known table only when it has to label channels.
+One data packet is a little-endian header followed by frame-major, unsigned
+16-bit samples. Versions 1-4 use a 28-byte header; version 5 appends a 32-bit
+``sync_tick``. The decoder reads ``version``/``header_len`` and keeps accepting
+the legacy layouts.
 
 Control replies (``HELLO``) are line-oriented ASCII.
 """
@@ -13,14 +13,24 @@ import struct
 from dataclasses import dataclass
 
 MAGIC = b"DAQ1"
-HEADER_FMT = "<4sBBHIIIHHHH"
-HEADER_LEN = struct.calcsize(HEADER_FMT)
-PROTOCOL_VERSION = 4
+HEADER_FMT_V4 = "<4sBBHIIIHHHH"
+HEADER_FMT_V5 = "<4sBBHIIIHHHHI"
+HEADER_LEN_V4 = struct.calcsize(HEADER_FMT_V4)
+HEADER_LEN_V5 = struct.calcsize(HEADER_FMT_V5)
+HEADER_LEN = HEADER_LEN_V5
+PROTOCOL_VERSION = 5
 CONTROL_PORT = 5000
 DATA_PORT = 5001
 FRAMES_V4 = 40
 
-assert HEADER_LEN == 28
+# flags: bit 0 streaming, bit 1 sync_tick valid, bits 2-3 clock role.
+FLAG_STREAMING = 0x0001
+FLAG_TICK_VALID = 0x0002
+ROLE_SHIFT = 2
+ROLE_NAMES = ("standalone", "master", "slave")
+
+assert HEADER_LEN_V4 == 28
+assert HEADER_LEN_V5 == 32
 
 
 class ProtocolError(ValueError):
@@ -61,17 +71,38 @@ class PacketHeader:
     frames: int
     payload_bytes: int
     crc16: int
+    sync_tick: int | None = None
 
     @property
     def streaming(self) -> bool:
-        return bool(self.flags & 0x0001)
+        return bool(self.flags & FLAG_STREAMING)
+
+    @property
+    def tick_valid(self) -> bool:
+        return bool(self.flags & FLAG_TICK_VALID)
+
+    @property
+    def sync_role(self) -> int:
+        return (self.flags >> ROLE_SHIFT) & 0x3
+
+    @property
+    def role_name(self) -> str:
+        role = self.sync_role
+        return ROLE_NAMES[role] if role < len(ROLE_NAMES) else "unknown"
 
 
 def parse_header(data: bytes, offset: int = 0) -> PacketHeader:
-    if len(data) - offset < HEADER_LEN:
+    if len(data) - offset < 8:
         raise ProtocolError("short header")
-    fields = struct.unpack_from(HEADER_FMT, data, offset)
-    return PacketHeader(*fields)
+    header_len = data[offset + 5]
+    fmt = HEADER_FMT_V5 if header_len >= HEADER_LEN_V5 else HEADER_FMT_V4
+    size = struct.calcsize(fmt)
+    if len(data) - offset < size:
+        raise ProtocolError("short header")
+    fields = struct.unpack_from(fmt, data, offset)
+    if header_len >= HEADER_LEN_V5:
+        return PacketHeader(*fields)
+    return PacketHeader(*fields, sync_tick=None)
 
 
 def build_header(
@@ -84,11 +115,15 @@ def build_header(
     frames: int,
     payload_bytes: int,
     crc16: int,
-    flags: int = 0x0001,
-    header_len: int = HEADER_LEN,
+    flags: int | None = None,
+    header_len: int | None = None,
+    sync_tick: int | None = None,
 ) -> bytes:
-    return struct.pack(
-        HEADER_FMT,
+    if header_len is None:
+        header_len = HEADER_LEN_V5 if version >= 5 else HEADER_LEN_V4
+    if flags is None:
+        flags = FLAG_STREAMING | (FLAG_TICK_VALID if version >= 5 else 0)
+    values = (
         MAGIC,
         version,
         header_len,
@@ -101,6 +136,9 @@ def build_header(
         payload_bytes,
         crc16,
     )
+    if header_len >= HEADER_LEN_V5:
+        return struct.pack(HEADER_FMT_V5, *values, 0 if sync_tick is None else sync_tick)
+    return struct.pack(HEADER_FMT_V4, *values)
 
 
 def decode_packet(data: bytes, *, validate_crc: bool = True) -> tuple[PacketHeader, bytes]:
@@ -108,7 +146,10 @@ def decode_packet(data: bytes, *, validate_crc: bool = True) -> tuple[PacketHead
     header = parse_header(data)
     if header.magic != MAGIC:
         raise ProtocolError("bad magic")
-    if header.header_len != HEADER_LEN:
+    if header.version < 1 or header.version > PROTOCOL_VERSION:
+        raise ProtocolError("unknown version")
+    expected_len = HEADER_LEN_V5 if header.version >= 5 else HEADER_LEN_V4
+    if header.header_len != expected_len:
         raise ProtocolError("bad header length")
     if header.frames == 0 or header.channels == 0:
         raise ProtocolError("empty packet")
@@ -137,7 +178,8 @@ def build_packet(
     sample_rate_hz: int,
     values: tuple[tuple[int, ...], ...] | list[tuple[int, ...]],
     version: int = PROTOCOL_VERSION,
-    flags: int = 0x0001,
+    flags: int | None = None,
+    sync_tick: int | None = None,
 ) -> bytes:
     """Build one data packet from frame tuples (used by the simulator and tests)."""
     if not values:
@@ -145,6 +187,8 @@ def build_packet(
     channels = len(values[0])
     frames = len(values)
     payload = b"".join(struct.pack(f"<{channels}H", *frame) for frame in values)
+    if sync_tick is None and version >= 5:
+        sync_tick = sequence * frames + frames - 1
     header = build_header(
         version=version,
         flags=flags,
@@ -155,6 +199,7 @@ def build_packet(
         frames=frames,
         payload_bytes=len(payload),
         crc16=crc16_ccitt(payload),
+        sync_tick=sync_tick,
     )
     return header + payload
 
@@ -179,6 +224,7 @@ class DeviceInfo:
     board: str
     uptime_s: int
     descriptors: tuple[ChannelDesc, ...]
+    clock_role: str = "standalone"
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -224,6 +270,7 @@ def parse_hello(text: str) -> DeviceInfo:
             board=fields.get("board", ""),
             uptime_s=int(fields.get("up", "0").rstrip("s") or 0),
             descriptors=tuple(descriptors),
+            clock_role=fields.get("clock", "standalone"),
         )
     except ValueError as exc:
         raise ProtocolError(f"malformed HELLO field: {exc}") from exc
@@ -244,5 +291,6 @@ LAYOUTS: dict[int, tuple[str, ...]] = {
         "A9", "A10", "A11", "A12", "A13", "A14", "VREF", "TEMP",
     ),
 }
+LAYOUTS[5] = LAYOUTS[4]
 
 RATE_PRESETS = (10000, 5000, 2000, 1000)

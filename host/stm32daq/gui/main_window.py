@@ -55,6 +55,12 @@ class BoardSession:
     t0_board: int | None = None
     visible: dict[str, bool] = field(default_factory=dict)
     logged: dict[str, bool] = field(default_factory=dict)
+    clock_role: str = "standalone"
+    clock_tick: int = 0
+    clock_latched: int | None = None
+    clock_offset: int | None = None
+    clock_master: str | None = None
+    clock_armed: bool = False
 
 
 class RecordDialog(QDialog):
@@ -119,6 +125,8 @@ class MainWindow(QMainWindow):
         self._defaults: dict[str, units.ChannelFormat] = {}
         self._overrides: dict[str, units.ChannelFormat] = {}
         self._console_last: list[int] | None = None
+        self._arm_state: dict | None = None
+        self._clock_warned: set[str] = set()
 
         self._bridge = _Bridge()
         self._bridge.block.connect(self._on_block_gui)
@@ -254,6 +262,32 @@ class MainWindow(QMainWindow):
         self.act_signal.triggered.connect(self._open_signal)
         tools_menu.addAction(self.act_signal)
 
+        clock_menu = self.menuBar().addMenu("&Clock")
+        self._role_actions: dict[str, QAction] = {}
+        role_group = QActionGroup(self)
+        role_group.setExclusive(True)
+        for role, label in (
+            ("standalone", "Standalone"),
+            ("master", "Master"),
+            ("slave", "Slave"),
+        ):
+            action = QAction(label, self)
+            action.setCheckable(True)
+            action.triggered.connect(
+                lambda _checked=False, selected=role: self._set_clock_role(selected)
+            )
+            role_group.addAction(action)
+            clock_menu.addAction(action)
+            self._role_actions[role] = action
+        clock_menu.addSeparator()
+        self.act_arm = QAction("Arm sync", self)
+        self.act_arm.setToolTip(
+            "Pulse SYNC on the master, then latch every board's trigger count"
+        )
+        self.act_arm.triggered.connect(self.arm_sync)
+        clock_menu.addAction(self.act_arm)
+        self._role_actions["standalone"].setChecked(True)
+
         self.channels.visibility_changed.connect(self._on_visibility)
         self.channels.log_changed.connect(self._on_log)
         self.channels.rename_requested.connect(self._rename_channel)
@@ -304,7 +338,10 @@ class MainWindow(QMainWindow):
             toolbar.addAction(action)
 
         self._labels: dict[str, QLabel] = {}
-        for key in ("pps", "lost", "invalid", "skip", "rate", "vref", "temp", "phy", "rec"):
+        for key in (
+            "pps", "lost", "invalid", "skip", "rate", "clock", "offset", "vref", "temp",
+            "phy", "rec",
+        ):
             label = QLabel(f"{key}=-")
             label.setMinimumWidth(70)
             self.statusBar().addPermanentWidget(label)
@@ -377,6 +414,7 @@ class MainWindow(QMainWindow):
             trend=TrendWidget(),
             visible=visible,
             logged=logged,
+            clock_role=getattr(device, "clock_role", "standalone"),
         )
         assert entry.trend is not None
         entry.trend.configure(device.names)
@@ -474,6 +512,10 @@ class MainWindow(QMainWindow):
                     self.tabs.blockSignals(False)
                     break
         self.board_edit.setText(board)
+        role_action = self._role_actions.get(session.clock_role)
+        if role_action is not None:
+            role_action.setChecked(True)
+        self._update_clock_label()
         self._update_actions()
 
     def _connect_clicked(self) -> None:
@@ -577,6 +619,121 @@ class MainWindow(QMainWindow):
         self._update_actions()
         return reply.startswith("OK")
 
+    # -- shared clock ------------------------------------------------------
+
+    def _set_clock_role(self, role: str) -> None:
+        if self.client is None or self.active_board is None:
+            self._notify("ERR connect a board before setting a clock role")
+            return
+        try:
+            reply = self.client.sync_role(role)
+        except DaqError as exc:
+            self._notify(f"ERR sync role: {exc}")
+            return
+        entry = self.boards[self.active_board]
+        entry.clock_role = role
+        entry.clock_tick = 0
+        entry.clock_latched = None
+        entry.clock_offset = None
+        entry.clock_master = None
+        entry.clock_armed = False
+        if self.client.device is not None:
+            entry.info = self.client.device
+        action = self._role_actions.get(role)
+        if action is not None:
+            action.setChecked(True)
+        self._notify(reply)
+        self._update_clock_label()
+
+    def arm_sync(self) -> bool:
+        masters = [board for board, entry in self.boards.items() if entry.clock_role == "master"]
+        if not masters:
+            self._notify("ERR arm: set one board to master first")
+            return False
+        master = masters[0]
+        previous: dict[str, int] = {}
+        for board, entry in self.boards.items():
+            try:
+                previous[board] = int(entry.client.sync_status().get("epoch", "0"))
+            except (DaqError, ValueError):
+                previous[board] = 0
+        try:
+            self.boards[master].client.sync_arm()
+        except DaqError as exc:
+            self._notify(f"ERR arm {master}: {exc}")
+            return False
+        self._arm_state = {"master": master, "previous": previous}
+        # The pulse fires on the master's next trigger; read the latches shortly
+        # after instead of blocking the window on the round trip.
+        QTimer.singleShot(250, self._finish_arm)
+        self._notify(f"arm sent to {master}")
+        return True
+
+    def _finish_arm(self) -> None:
+        state = self._arm_state
+        self._arm_state = None
+        if not state:
+            return
+        master = state["master"]
+        failed: list[str] = []
+        for board, entry in self.boards.items():
+            try:
+                fields = entry.client.sync_status()
+            except DaqError:
+                failed.append(board)
+                continue
+            try:
+                epoch = int(fields.get("epoch", "0"))
+            except ValueError:
+                epoch = 0
+            if epoch <= state["previous"].get(board, 0):
+                failed.append(board)
+                continue
+            entry.clock_role = fields.get("role", entry.clock_role)
+            latched = str(fields.get("latched", "no"))
+            entry.clock_latched = int(latched) if latched.isdigit() else None
+            entry.clock_armed = entry.clock_latched is not None
+        if failed:
+            self._notify("ERR sync: no fresh latch from " + ", ".join(failed))
+            self._update_clock_label()
+            return
+        reference = self.boards[master].clock_latched
+        for board, entry in self.boards.items():
+            entry.clock_master = master
+            if reference is not None and entry.clock_latched is not None:
+                entry.clock_offset = int(reference - entry.clock_latched)
+        self._notify(
+            f"sync ok master={master} "
+            + " ".join(
+                f"{board}:{entry.clock_offset:+d}"
+                for board, entry in self.boards.items()
+                if entry.clock_offset is not None
+            )
+        )
+        self._update_clock_label()
+
+    def _update_clock_label(self) -> None:
+        if self.active_board is None or self.active_board not in self.boards:
+            self._labels["clock"].setText("clock=-")
+            self._labels["offset"].setText("offset=-")
+            return
+        entry = self.boards[self.active_board]
+        self._labels["clock"].setText(f"clock={entry.clock_role} tick={entry.clock_tick}")
+        if entry.clock_offset is None:
+            self._labels["offset"].setText("offset=-")
+        else:
+            self._labels["offset"].setText(f"offset={entry.clock_offset:+d}")
+
+    def _mark_tab_fault(self, board: str, faulted: bool) -> None:
+        for row in range(self.tabs.count()):
+            if self.tabs.tabData(row) != board:
+                continue
+            text = self.tabs.tabText(row).rstrip(" !")
+            self.tabs.blockSignals(True)
+            self.tabs.setTabText(row, f"{text} !" if faulted else text)
+            self.tabs.blockSignals(False)
+            break
+
     # -- recording ---------------------------------------------------------
 
     def start_recording(
@@ -591,12 +748,23 @@ class MainWindow(QMainWindow):
         if not channels:
             self._notify("ERR select at least one channel to log")
             return False
+        entry = self.boards.get(self.active_board) if self.active_board else None
+        clock = None
+        if entry is not None:
+            clock = {
+                "role": entry.clock_role,
+                "master": entry.clock_master,
+                "armed": entry.clock_armed,
+                "latched_tick": entry.clock_latched,
+                "offset_ticks": entry.clock_offset,
+            }
         try:
             folder = self.session.start(
                 run_name=run_name,
                 operator=operator if operator is not None else self.config.operator,
                 note=note,
                 channels=channels,
+                clock=clock,
             )
         except (SessionError, OSError) as exc:
             self._notify(f"ERR record: {exc}")
@@ -747,6 +915,29 @@ class MainWindow(QMainWindow):
             return
         self._labels["phy"].setText(f"phy={fields.get('link', '?')}")
         self._labels["skip"].setText(f"skip={fields.get('skip', '?')}")
+
+        board = self.active_board
+        entry = self.boards.get(board) if board else None
+        if entry is None:
+            return
+        entry.clock_role = fields.get("clock", entry.clock_role)
+        try:
+            entry.clock_tick = int(fields.get("tick", entry.clock_tick))
+        except ValueError:
+            pass
+        faulted = fields.get("fault", "none") == "sync-clock"
+        if faulted:
+            if board not in self._clock_warned:
+                self._clock_warned.add(board)
+                self._notify(f"FAULT: SYNC CLOCK on {board}")
+            self._labels["clock"].setStyleSheet(
+                "color: #fff; background: #c0392b; padding: 1px 4px;"
+            )
+        else:
+            self._clock_warned.discard(board)
+            self._labels["clock"].setStyleSheet("")
+        self._mark_tab_fault(board, faulted)
+        self._update_clock_label()
 
     def _update_actions(self) -> None:
         connected = self.client is not None

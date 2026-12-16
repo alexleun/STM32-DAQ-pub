@@ -9,12 +9,7 @@ that make sampling health observable without a debugger.
 
 ### Requirement: Fifteen-channel 12-bit sampling at a fixed trigger rate
 
-The system SHALL sample fifteen external channels on every trigger event: A0
-(PA3), A1 (PC0), A2 (PC3), A6 (PA5), A7 (PA6), A8 (PB1), VREFINT and temperature
-from ADC1; A3 (PF3), A4 (PF5), A5 (PF10), A9 (PC2), A10 (PF4), A11 (PF6), A12
-(PF7), A13 (PF8) and A14 (PF9) from ADC3. Samples SHALL be unsigned 12-bit in the
-order A0-A14, VREFINT, temperature at a 10 kHz trigger, published in 40-frame
-blocks.
+The system SHALL sample fifteen external channels on every trigger: A0-A14 (PA3, PC0, PC3, PF3, PF5, PF10, PA5, PA6, PB1, PC2, PF4, PF6, PF7, PF8, PF9), VREFINT and temperature, as unsigned 12-bit values in that order at a 10 kHz trigger, published in 40-frame blocks. Standalone and master roles SHALL trigger from the internal timer; slave role SHALL trigger from the shared `CLK` rising edge. Each accepted trigger SHALL increment a free-running 32-bit counter.
 
 #### Scenario: Nominal acquisition rate
 
@@ -45,6 +40,18 @@ blocks.
   seventeen channels enabled
 - **THEN** no ADC synchronisation fault is reported and the block rate matches
   the trigger rate divided by 40
+
+#### Scenario: Slave is externally triggered
+
+- **WHEN** a board is in slave role and a rising edge arrives on the shared CLK
+  input
+- **THEN** exactly one ADC sequence starts on that edge
+- **AND** the internal timer is not used as a trigger source
+
+#### Scenario: Trigger counter advances
+
+- **WHEN** N accepted triggers have occurred since reset
+- **THEN** the trigger counter equals N modulo 2^32
 
 ### Requirement: Double-buffered DMA block publication
 

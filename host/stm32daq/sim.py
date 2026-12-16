@@ -31,6 +31,40 @@ class _State:
     sig_amp: int = 1241
     sig_offset: int = 2048
     sig_on: bool = False
+    role: str = "standalone"
+    tick: int = 0
+    latched: int | None = None
+    epoch: int = 0
+    arm_pending: bool = False
+    arm_fired: bool = False
+    nominal_rate: int = p.RATE_PRESETS[0]
+
+
+class _SyncBus:
+    """Process-wide stand-in for the CLK/SYNC wire between simulated boards."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._listeners: list["Simulator"] = []
+
+    def register(self, sim: "Simulator") -> None:
+        with self._lock:
+            if sim not in self._listeners:
+                self._listeners.append(sim)
+
+    def unregister(self, sim: "Simulator") -> None:
+        with self._lock:
+            if sim in self._listeners:
+                self._listeners.remove(sim)
+
+    def pulse(self) -> None:
+        with self._lock:
+            listeners = tuple(self._listeners)
+        for sim in listeners:
+            sim.receive_sync_pulse()
+
+
+_SYNC_BUS = _SyncBus()
 
 
 class Simulator:
@@ -62,6 +96,7 @@ class Simulator:
         self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._socket.bind((host, control_port))
         self.control_port = self._socket.getsockname()[1]
+        _SYNC_BUS.register(self)
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -75,6 +110,7 @@ class Simulator:
 
     def stop(self) -> None:
         self._stop.set()
+        _SYNC_BUS.unregister(self)
         if self._thread is not None:
             self._thread.join(timeout=2.0)
             self._thread = None
@@ -98,13 +134,24 @@ class Simulator:
         with self._lock:
             return self._state.streaming
 
+    @property
+    def role(self) -> str:
+        with self._lock:
+            return self._state.role
+
+    @property
+    def tick(self) -> int:
+        with self._lock:
+            return self._state.tick
+
     def hello_text(self) -> str:
         with self._lock:
             state = self._state
             lines = [
                 f"HELLO {self.board_name} fw=sim-1.0 proto={p.PROTOCOL_VERSION} "
                 f"ch={self.channels} frames={self.frames} rate={state.rate_hz} "
-                f"board={self.host} up={int(time.monotonic() - self._started_at)}s"
+                f"board={self.host} clock={state.role} "
+                f"up={int(time.monotonic() - self._started_at)}s"
             ]
             names = p.LAYOUTS.get(p.PROTOCOL_VERSION, p.LAYOUTS[4])
             for index in range(self.channels):
@@ -150,7 +197,8 @@ class Simulator:
                         f"STATUS link=up stream={'on' if state.streaming else 'off'} "
                         f"tx={state.tx_packets} skip=0 channels={self.channels} "
                         f"rate={state.rate_hz} "
-                        f"port={state.dest[1] if state.dest else self.data_port}"
+                        f"port={state.dest[1] if state.dest else self.data_port} "
+                        f"clock={state.role} tick={state.tick} fault=none"
                     )
                 elif upper.startswith("RATE "):
                     requested = command[5:].strip()
@@ -158,13 +206,18 @@ class Simulator:
                         rate = int(requested)
                     except ValueError:
                         rate = 0
-                    if state.streaming:
+                    if state.role == "slave":
+                        reply = "ERR RATE (the master owns the rate)"
+                    elif state.streaming:
                         reply = "ERR RATE BUSY"
                     elif rate not in p.RATE_PRESETS:
                         reply = "ERR RATE (10000, 5000, 2000, 1000)"
                     else:
                         state.rate_hz = rate
+                        state.nominal_rate = rate
                         reply = f"OK RATE {rate}"
+                elif upper == "SYNC" or upper.startswith("SYNC "):
+                    reply = self._sync(command[4:].strip(), state)
                 elif upper == "SIG" or upper.startswith("SIG "):
                     reply = self._sig(command[3:].strip(), state)
                 elif command:
@@ -175,6 +228,64 @@ class Simulator:
 
         if reply is not None:
             self._socket.sendto(reply.encode("ascii"), addr)
+
+    # -- shared clock ------------------------------------------------------
+
+    def receive_sync_pulse(self) -> None:
+        with self._lock:
+            state = self._state
+            if state.role != "slave":
+                return
+            state.latched = state.tick
+            state.epoch += 1
+
+    def _sync_status(self, state: _State) -> str:
+        latched = "no" if state.latched is None else str(state.latched)
+        return (
+            f"SYNC role={state.role} tick={state.tick} latched={latched} "
+            f"epoch={state.epoch} armed={'yes' if state.epoch else 'no'} "
+            f"rate={state.nominal_rate} meas={state.nominal_rate} lost=no"
+        )
+
+    def _sync(self, args: str, state: _State) -> str:
+        parts = args.split()
+        if not parts or parts[0].lower() == "status":
+            return self._sync_status(state)
+
+        command = parts[0].lower()
+        if command == "role":
+            if len(parts) != 2 or parts[1].lower() not in p.ROLE_NAMES:
+                return "ERR SYNC ROLE (standalone|master|slave)"
+            state.streaming = False
+            state.role = parts[1].lower()
+            state.tick = 0
+            state.latched = None
+            state.epoch = 0
+            state.arm_pending = False
+            return f"OK SYNC ROLE {state.role} counters reset"
+        if command == "arm":
+            if state.role != "master":
+                return "ERR SYNC ARM (only the master can arm)"
+            state.arm_pending = True
+            return "OK SYNC ARM pending"
+        if command == "rate":
+            if len(parts) != 2:
+                return "ERR SYNC RATE <hz>"
+            try:
+                hz = int(parts[1])
+            except ValueError:
+                return "ERR SYNC RATE (10000, 5000, 2000, 1000)"
+            if state.role == "slave":
+                state.nominal_rate = hz
+                return f"OK SYNC RATE {hz} (slave label)"
+            if state.streaming:
+                return "ERR SYNC RATE BUSY"
+            if hz not in p.RATE_PRESETS:
+                return "ERR SYNC RATE (10000, 5000, 2000, 1000)"
+            state.rate_hz = hz
+            state.nominal_rate = hz
+            return f"OK SYNC RATE {hz}"
+        return "ERR SYNC (status|role|arm|rate)"
 
     # -- signal generator --------------------------------------------------
 
@@ -274,11 +385,25 @@ class Simulator:
             )
             state.sample_index += 1
 
+        state.tick += self.frames
+        if state.arm_pending:
+            state.arm_pending = False
+            state.latched = state.tick
+            state.epoch += 1
+            state.arm_fired = True
+
+        flags = (
+            p.FLAG_STREAMING
+            | p.FLAG_TICK_VALID
+            | (p.ROLE_NAMES.index(state.role) << p.ROLE_SHIFT)
+        )
         packet = p.build_packet(
             sequence=state.sequence,
             timestamp_ms=state.board_ms,
             sample_rate_hz=state.rate_hz,
             values=frames,
+            flags=flags,
+            sync_tick=state.tick,
         )
         state.sequence += 1
         state.tx_packets += 1
@@ -320,10 +445,14 @@ class Simulator:
                 for _ in range(catch_up):
                     packets.append(self._build_block(state))
                 dest = state.dest
+                fired = state.arm_fired
+                state.arm_fired = False
                 next_send += catch_up * period
                 if next_send < now:
                     next_send = now + period
 
+            if fired:
+                _SYNC_BUS.pulse()
             for packet in packets:
                 try:
                     self._socket.sendto(packet, dest)

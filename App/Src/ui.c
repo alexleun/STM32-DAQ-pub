@@ -6,6 +6,7 @@
 
 #include "app.h"
 #include "acq.h"
+#include "clock_sync.h"
 #include "main.h"
 #include "net_udp.h"
 #include "sig_gen.h"
@@ -46,13 +47,10 @@ static const char *ui_phy_link(void)
 #define LONG_PRESS_MS       2000u
 #define SHORT_PRESS_MAX_MS  1000u
 
-/* B1 can be wired to PC13 (SB173 ON / SB180 OFF) or PA0 (SB180 ON / SB173 OFF)
-   on the STM32 Nucleo-144 board. This board uses PA0; poll both so the UI
-   works regardless of the solder-bridge configuration. */
+/* B1 is on PC13 (SB173 ON / SB180 OFF). PA0 belongs to the shared clock bus, so
+   it is not polled as a button any more. */
 #define UI_BTN_PC13_PORT    GPIOC
 #define UI_BTN_PC13_PIN     GPIO_PIN_13
-#define UI_BTN_PA0_PORT     GPIOA
-#define UI_BTN_PA0_PIN      GPIO_PIN_0
 
 static UART_HandleTypeDef *s_uart;
 static uint8_t s_rx_byte;
@@ -92,11 +90,8 @@ static void ui_leds_off(void)
 static bool ui_button_down(void)
 {
     /* B1 on this board is active-high: CubeMX configures PC13 as EXTI rising
-       with no pull, and the board provides an external pull-down. PA0 is the
-       active-high wakeup alternative. */
-    const bool pc13 = (HAL_GPIO_ReadPin(UI_BTN_PC13_PORT, UI_BTN_PC13_PIN) == GPIO_PIN_SET);
-    const bool pa0 = (HAL_GPIO_ReadPin(UI_BTN_PA0_PORT, UI_BTN_PA0_PIN) == GPIO_PIN_SET);
-    return pc13 || pa0;
+       with no pull, and the board provides an external pull-down. */
+    return (HAL_GPIO_ReadPin(UI_BTN_PC13_PORT, UI_BTN_PC13_PIN) == GPIO_PIN_SET);
 }
 
 static const char *ui_fault_reason(void)
@@ -118,6 +113,10 @@ static void ui_print_help(void)
     printf("  stream stop               stop UDP stream\r\n");
     printf("  ui compact|dashboard      select display mode\r\n");
     printf("  rate <hz>                 set trigger rate (10000/5000/2000/1000)\r\n");
+    printf("  sync [status]             shared clock role, tick and latch\r\n");
+    printf("  sync role <r>             standalone, master or slave\r\n");
+    printf("  sync arm                  emit one SYNC pulse (master only)\r\n");
+    printf("  sync rate <hz>            rate label on a slave\r\n");
     printf("  reset                     reset visible counters\r\n");
     printf("  debug fault               inject acquisition fault (reset to recover)\r\n");
     printf("  debug stall <ms>          pause acquisition drain (ring overflow test)\r\n");
@@ -146,6 +145,8 @@ static void ui_print_banner(void)
     printf(" ACQ %lu Hz x %u ch (A0-A14,VREF,TEMP) | UDP %u/%u\r\n",
            (unsigned long)Acq_GetRate(), (unsigned)ACQ_CHANNELS,
            (unsigned)NET_CONTROL_PORT, (unsigned)NET_DATA_PORT);
+    printf(" Clock bus CLK=PA0 SYNC=PF14 | role %s\r\n",
+           ClockSync_RoleName(ClockSync_Role()));
     printf(" LEDs: LD1 life  LD2 acquisition  LD3 link/stream\r\n");
     printf(" Type 'help' for commands.\r\n");
     printf("============================================================\r\n");
@@ -181,10 +182,14 @@ static void ui_print_detailed(void)
            (unsigned long)n.tx_packets, (unsigned long)n.skipped,
            n.dest_ip[0], n.dest_ip[1], n.dest_ip[2], n.dest_ip[3],
            (unsigned)n.dest_port);
-    printf("button : presses=%lu PC13=%d PA0=%d\r\n",
+    printf("button : presses=%lu PC13=%d\r\n",
            (unsigned long)s_btn_press_count,
-           (HAL_GPIO_ReadPin(UI_BTN_PC13_PORT, UI_BTN_PC13_PIN) == GPIO_PIN_SET) ? 1 : 0,
-           (HAL_GPIO_ReadPin(UI_BTN_PA0_PORT, UI_BTN_PA0_PIN) == GPIO_PIN_SET) ? 1 : 0);
+           (HAL_GPIO_ReadPin(UI_BTN_PC13_PORT, UI_BTN_PC13_PIN) == GPIO_PIN_SET) ? 1 : 0);
+    {
+        char sync[160];
+        (void)ClockSync_Execute("status", sync, sizeof(sync));
+        printf("clock  : %s\r\n", sync + 5);
+    }
     {
         char sig[96];
         (void)SigGen_Status(sig, sizeof(sig));
@@ -228,7 +233,18 @@ static void ui_print_status(void)
     const unsigned vref = (b != NULL) ? b->samples[ACQ_CH_VREF] : 0u;
     const unsigned temp = (b != NULL) ? b->samples[ACQ_CH_TEMP] : 0u;
     char sig[48];
+    char clk[48];
     (void)SigGen_StatusShort(sig, sizeof(sig));
+    if (ClockSync_Role() == CLOCK_ROLE_STANDALONE)
+    {
+        clk[0] = '\0';
+    }
+    else
+    {
+        (void)snprintf(clk, sizeof(clk), " clock=%s tick=%lu",
+                       ClockSync_RoleName(ClockSync_Role()),
+                       (unsigned long)ClockSync_Tick());
+    }
 
     if (s_dashboard)
     {
@@ -246,19 +262,23 @@ static void ui_print_status(void)
                n.streaming ? "ON" : "OFF",
                (unsigned long)n.tx_packets, (unsigned long)n.skipped);
         printf("LEDs  LD1 life   LD2 acquisition   LD3 link/stream\r\n");
+        if (clk[0] != '\0')
+        {
+            printf("CLK   %s\r\n", clk + 1);
+        }
         printf("      vref %u  temp %u   %s\r\n", vref, temp, sig);
         printf("> \r\n");
     }
     else
     {
         printf("[%5lu.%03lu] ACQ %5luHz blk=%lu drop=%lu err=%lu | "
-               "NET %s stream=%s tx=%lu skip=%lu | vref=%u temp=%u phy=%s | %s\r\n",
+               "NET %s stream=%s tx=%lu skip=%lu | vref=%u temp=%u phy=%s%s | %s\r\n",
                (unsigned long)(now / 1000u), (unsigned long)(now % 1000u),
                (unsigned long)rate, (unsigned long)a.produced,
                (unsigned long)a.dropped, (unsigned long)a.dma_errors,
                n.link_up ? "up" : "down", n.streaming ? "on" : "off",
                (unsigned long)n.tx_packets, (unsigned long)n.skipped,
-               vref, temp, ui_phy_link(), sig);
+               vref, temp, ui_phy_link(), clk, sig);
     }
 
     s_last_status_ms = now;
@@ -312,7 +332,11 @@ static void ui_execute_command(void)
             end++;
         }
 
-        if (Net_IsStreaming())
+        if (ClockSync_Role() == CLOCK_ROLE_SLAVE)
+        {
+            printf("ERR rate (the master owns the rate; use sync rate)\r\n");
+        }
+        else if (Net_IsStreaming())
         {
             printf("ERR rate busy (stop the stream first)\r\n");
         }
@@ -381,6 +405,14 @@ static void ui_execute_command(void)
         {
             printf("ERR stream expects start or stop\r\n");
         }
+    }
+    else if ((strcasecmp(cmd, "sync") == 0) ||
+             (strncasecmp(cmd, "sync ", 5u) == 0))
+    {
+        char reply[200];
+        (void)ClockSync_Execute((cmd[4] == '\0') ? "" : (cmd + 5), reply,
+                                sizeof(reply));
+        printf("%s\r\n", reply);
     }
     else if ((strcasecmp(cmd, "sig") == 0) ||
              (strncasecmp(cmd, "sig ", 4u) == 0))
@@ -605,17 +637,13 @@ void UI_Init(UART_HandleTypeDef *huart)
     ui_leds_off();
 
     /* The .ioc configures B1 as PC13 EXTI rising with no pull; the board has
-       an external pull-down, so B1 is active-high. PA0 is the active-high
-       wakeup alternative. Use no pull on PC13 and a pull-down on PA0. */
+       an external pull-down, so B1 is active-high. PA0 is the clock input and
+       is owned by clock_sync.c. */
     gpio.Mode = GPIO_MODE_INPUT;
 
     gpio.Pull = GPIO_NOPULL;
     gpio.Pin = UI_BTN_PC13_PIN;
     HAL_GPIO_Init(UI_BTN_PC13_PORT, &gpio);
-
-    gpio.Pull = GPIO_PULLDOWN;
-    gpio.Pin = UI_BTN_PA0_PIN;
-    HAL_GPIO_Init(UI_BTN_PA0_PORT, &gpio);
 
     s_btn_raw = !ui_button_down();
     s_btn_stable = s_btn_raw;

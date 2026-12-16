@@ -20,9 +20,10 @@ or no terminator.
 |---|---|---|
 | `START [<port>]` | `OK START <ip>:<port>` | Stream to the sender on port 5001, or on the given port (1024-65535) |
 | `STOP` | `OK STOP` | Stop the stream |
-| `STATUS` | `STATUS link=<up/down> stream=<on/off> tx=<n> skip=<n> channels=<n> rate=<hz> port=<port>` | Query state, counters, channel count, rate and destination port |
+| `STATUS` | `STATUS link=<up/down> stream=<on/off> tx=<n> skip=<n> channels=<n> rate=<hz> port=<port> clock=<role> tick=<n> fault=<none/sync-clock/acq>` | Query state, counters, role, tick and fault |
 | `HELLO` / `INFO` | identity line + one `CH` line per channel + `CHEND` | Discover identity, capability and channel metadata |
-| `RATE <hz>` | `OK RATE <hz>` | Select the trigger rate (10000, 5000, 2000, 1000) |
+| `RATE <hz>` | `OK RATE <hz>` | Select the trigger rate (standalone/master only) |
+| `SYNC ...` | `SYNC ...` / `OK SYNC ...` | Shared clock: role, arm, status, rate |
 | `SIG ...` | `SIG ...` / `OK SIG ...` | Control the PA4 test-signal generator |
 | anything else | `ERR UNKNOWN` | No state change |
 
@@ -34,9 +35,26 @@ boards stream to one host: each board is started with a different port, so the
 host runs one receiver per port.
 
 `RATE` is refused with `ERR RATE BUSY` while a stream is active, and with
-`ERR RATE (10000, 5000, 2000, 1000)` for any other value. Changing the rate
-resets the TIM2 counter, so at most one trigger interval is elongated; the next
-packet header carries the new `sample_rate_hz`.
+`ERR RATE (10000, 5000, 2000, 1000)` for any other value. On a slave it is
+refused with `ERR RATE (the master owns the rate)`. Changing the rate resets the
+TIM2 counter, so at most one trigger interval is elongated; the next packet
+header carries the new `sample_rate_hz`.
+
+### Shared clock (`SYNC`)
+
+| Command | Reply | Effect |
+|---|---|---|
+| `SYNC` / `SYNC STATUS` | `SYNC role=<r> tick=<n> latched=<n/no> epoch=<n> armed=<yes/no> rate=<hz> meas=<hz> lost=<yes/no>` | Clock state and the latched trigger count |
+| `SYNC ROLE <r>` | `OK SYNC ROLE <r> counters reset` | `standalone`, `master` or `slave`; stops the stream, restarts acquisition |
+| `SYNC ARM` | `OK SYNC ARM pending` | Master only: pulse SYNC at the next trigger and latch the tick |
+| `SYNC RATE <hz>` | `OK SYNC RATE <hz>` | Master/standalone: change the rate; slave: label only |
+
+Changing the role stops the stream and resets the tick, latch and epoch. The
+role is stored in an RTC backup register, so it survives a reset; `standalone` is
+the factory default. `epoch` increments on every accepted SYNC latch, which lets
+a host reject a stale latch after arming. A slave that sees no `CLK` edge for
+10 ms sets the `SYNC CLOCK` fault, stops publishing and reports
+`fault=sync-clock` in `STATUS`; recovery is a reset.
 
 ### Signal generator (`SIG`)
 
@@ -72,7 +90,7 @@ Only PA4 is available: DAC1_OUT2 is PA5, which is analog input A6 on this board.
 One datagram, line oriented, terminated by `CHEND`:
 
 ```text
-HELLO stm32-daq fw=1.0.0 proto=4 ch=17 frames=40 rate=10000 board=192.168.1.51 up=123s
+HELLO stm32-daq fw=1.0.0 proto=5 ch=17 frames=40 rate=10000 board=192.168.1.51 clock=standalone up=123s
 CH 0 A0 V 811
 CH 1 A1 V 811
 ...
@@ -93,11 +111,13 @@ layout table (and accept the same reply shape from future firmware).
 ## Data plane (port 5001 by default)
 
 One UDP datagram carries exactly one acquisition block, little-endian.
-The current firmware sends **protocol version 4** (40 frames of 17 channels).
+The current firmware sends **protocol version 5** (40 frames of 17 channels,
+32-byte header with a shared-clock tick).
 
 | Version | Channels | Frames | Payload | Datagram |
 |---|---:|---:|---:|---:|
-| 4 (current) | 17 | 40 | 1360 B | 1388 B |
+| 5 (current) | 17 | 40 | 1360 B | 1392 B |
+| 4 (legacy) | 17 | 40 | 1360 B | 1388 B |
 | 3 (legacy) | 11 | 64 | 1408 B | 1436 B |
 | 2 (legacy) | 8 | 64 | 1024 B | 1052 B |
 | 1 (legacy) | 5 | 64 | 640 B | 668 B |
@@ -106,29 +126,42 @@ All fit below the Ethernet MTU, so there is no IP fragmentation. The host takes
 the frame count from the header, so a version implies its layout but not its
 block size.
 
-### Header (28 bytes, identical in all versions)
+### Header (v5: 32 bytes; v1-v4: 28 bytes)
 
 | Offset | Size | Type | Field | Value |
 |---:|---:|---|---|---|
 | 0 | 4 | char[4] | magic | `DAQ1` |
-| 4 | 1 | u8 | version | 4 (current), 3/2/1 (legacy) |
-| 5 | 1 | u8 | header_len | 28 |
-| 6 | 2 | u16 | flags | bit 0 = stream active |
+| 4 | 1 | u8 | version | 5 (current), 4/3/2/1 (legacy) |
+| 5 | 1 | u8 | header_len | 32 (v5) or 28 (v1-v4) |
+| 6 | 2 | u16 | flags | bit 0 = stream active, bit 1 = tick valid, bits 2-3 = clock role |
 | 8 | 4 | u32 | sequence | increments per transmitted packet |
 | 12 | 4 | u32 | timestamp_ms | board tick when the block was published |
 | 16 | 4 | u32 | sample_rate_hz | per-channel rate: 10000 default, or the selected `RATE` preset |
-| 20 | 2 | u16 | channels | 17 (v4), 11 (v3), 8 (v2) or 5 (v1) |
-| 22 | 2 | u16 | frames | 40 (v4) or 64 (v1-v3) |
+| 20 | 2 | u16 | channels | 17 (v4/v5), 11 (v3), 8 (v2) or 5 (v1) |
+| 22 | 2 | u16 | frames | 40 (v4/v5) or 64 (v1-v3) |
 | 24 | 2 | u16 | payload_bytes | `frames × channels × 2` |
 | 26 | 2 | u16 | crc16 | CRC-16/CCITT-FALSE over the payload |
-| 28 | n | u16[] | payload | frame-major interleaved samples |
+| 28 | 4 | u32 | sync_tick | v5 only: trigger count of the block's last frame |
+| 28/32 | n | u16[] | payload | frame-major interleaved samples |
 
-The host reads `version` and `channels` from every header and must not assume a
-fixed channel count.
+The host reads `version`, `header_len` and `channels` from every header and must
+not assume a fixed channel count or a 28-byte header. Role bits:
+`0` standalone, `1` master, `2` slave. This is a breaking change only for a
+parser that assumes 28 bytes; the shipped host and tools accept both.
+
+### Shared tick semantics
+
+Every board counts accepted triggers in a free-running 32-bit counter. A block's
+`sync_tick` is the count at its **last** frame, so its first frame is
+`sync_tick - frames + 1`. Consecutive blocks therefore differ by exactly
+`frames`. The counter is not reset by `SYNC`, so the host computes
+`offset = master_tick - slave_tick` once after arming and can map any slave row
+onto the master's axis with `tick + offset` (modulo 2^32, which wraps after about
+119 hours at 10 kHz).
 
 ### Payload order
 
-**Version 4** (17 channels per frame):
+**Version 4 and 5** (17 channels per frame):
 
 ```text
 A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, VREFINT, temperature
@@ -192,9 +225,9 @@ no final XOR. It covers the payload only (`payload_bytes` bytes).
 
 - Trigger: 10 kHz default, selectable at run time via `RATE` (10000, 5000, 2000, 1000 Hz)
 - Frames: 40 per block, so the block rate is `rate / 40`
-- Channels: 17 (v4) → 170,000 samples/s aggregate at 10 kHz, 10 kSPS per channel
+- Channels: 17 (v4/v5) → 170,000 samples/s aggregate at 10 kHz, 10 kSPS per channel
 - Datagrams: 250 per second at 10 kHz (125 at 5 kHz, 50 at 2 kHz, 25 at 1 kHz)
-- Payload bandwidth (v4): 1360 × 250 = 340 KB/s at 10 kHz
+- Payload bandwidth (v5): 1360 × 250 = 340 KB/s at 10 kHz
 
 ## Host validation
 
@@ -204,25 +237,27 @@ python tools\udp_receiver.py --seconds 10 --csv capture.csv
 python tools\udp_receiver.py --board 192.168.1.51 --data-port 5002 --seconds 10
 ```
 
-The receiver accepts versions 1, 2 and 3 as well as 4, reads the channel count
+The receiver accepts versions 1 to 5, reads the channel count and header length
 from the header, labels the output by layout, and writes one CSV column per
 channel. It sends `HELLO` first and uses the reported channel names when the
 board answers; `--no-hello` exercises the built-in fallback table.
 
-Expected result for version 4:
+Expected result for version 5:
 
 ```text
-device       : HELLO stm32-daq fw=1.0.0 proto=4 ch=17 frames=40 rate=10000 ...
-protocol     : v4, 17 channels (A0..A14, VREF, TEMP)
+device       : HELLO stm32-daq fw=1.0.0 proto=5 ch=17 frames=40 rate=10000 ...
+protocol     : v5, 17 channels (A0..A14, VREF, TEMP)
 metadata     : HELLO descriptors
 packets      : ~2500 in 10 s
-frames       : ~99880
+frames       : ~100000
 invalid      : 0
 lost (seq)   : 0-1
+max ts gap   : 4 ms
+last tick    : <rising trigger count>
 packet rate  : ~250 pps
 frame rate   : ~10.00 kFrames/s
 sample rate  : ~170 kSPS aggregate (~10.00 kSPS/ch)
-VREF raw     : min 1489  avg ~1492  max 1496
+VREF raw     : min 1492  avg 1495  max 1499
 ```
 
 A single initial sequence gap is normal: the first datagram may be lost while

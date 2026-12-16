@@ -27,8 +27,10 @@ import sys
 import time
 
 MAGIC = b"DAQ1"
-HEADER_FMT = "<4sBBHIIIHHHH"
-HEADER_LEN = struct.calcsize(HEADER_FMT)
+HEADER_FMT_V4 = "<4sBBHIIIHHHH"
+HEADER_FMT_V5 = "<4sBBHIIIHHHHI"
+HEADER_LEN_V4 = struct.calcsize(HEADER_FMT_V4)
+HEADER_LEN_V5 = struct.calcsize(HEADER_FMT_V5)
 
 LAYOUTS = {
     1: ["A0", "A1", "A2", "VREF", "TEMP"],
@@ -37,6 +39,7 @@ LAYOUTS = {
     4: ["A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10",
         "A11", "A12", "A13", "A14", "VREF", "TEMP"],
 }
+LAYOUTS[5] = LAYOUTS[4]
 
 
 def crc16_ccitt(data: bytes) -> int:
@@ -137,6 +140,7 @@ def main() -> int:
     first_ts = None
     last_ts = None
     prev_ts = None
+    last_tick = None
     max_gap_ms = 0
     layout = None
     frame_struct = None
@@ -165,14 +169,24 @@ def main() -> int:
                     break
                 continue
 
-            if len(data) < HEADER_LEN or not data.startswith(MAGIC):
+            if len(data) < 8 or not data.startswith(MAGIC):
                 continue
 
-            magic, version, header_len, flags, seq, ts, rate, channels, nframes, payload_bytes, crc = \
-                struct.unpack(HEADER_FMT, data[:HEADER_LEN])
+            version = data[4]
+            header_len = data[5]
+            fmt = HEADER_FMT_V5 if header_len >= HEADER_LEN_V5 else HEADER_FMT_V4
+            fields = struct.unpack(fmt, data[: struct.calcsize(fmt)])
+            if header_len >= HEADER_LEN_V5:
+                magic, version, header_len, flags, seq, ts, rate, channels, nframes, \
+                    payload_bytes, crc, sync_tick = fields
+            else:
+                magic, version, header_len, flags, seq, ts, rate, channels, nframes, \
+                    payload_bytes, crc = fields
+                sync_tick = None
 
             base_layout = LAYOUTS.get(version)
-            if (base_layout is None or header_len != HEADER_LEN or nframes == 0
+            expected_header = HEADER_LEN_V5 if version >= 5 else HEADER_LEN_V4
+            if (base_layout is None or header_len != expected_header or nframes == 0
                     or channels != len(base_layout)):
                 invalid += 1
                 continue
@@ -210,6 +224,7 @@ def main() -> int:
                 expected_seq = (seq + 1) & 0xFFFFFFFF
 
             last_ts = ts
+            last_tick = sync_tick
             last_data = time.monotonic()
             if prev_ts is not None:
                 gap_ms = (ts - prev_ts) & 0xFFFFFFFF
@@ -258,6 +273,8 @@ def main() -> int:
     print(f"invalid      : {invalid}")
     print(f"lost (seq)   : {lost}")
     print(f"max ts gap   : {max_gap_ms} ms")
+    if last_tick is not None:
+        print(f"last tick    : {last_tick}")
     print(f"packet rate  : {pps:.1f} pps")
     print(f"frame rate   : {kframes:.2f} kFrames/s")
     print(f"sample rate  : {ksps_aggregate:.1f} kSPS aggregate ({ksps_per_ch:.2f} kSPS/ch)")

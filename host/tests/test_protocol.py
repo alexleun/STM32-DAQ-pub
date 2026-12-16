@@ -35,8 +35,8 @@ def test_packet_round_trip() -> None:
     header, payload = p.decode_packet(packet)
 
     assert header.magic == b"DAQ1"
-    assert header.version == 4
-    assert header.header_len == 28
+    assert header.version == 5
+    assert header.header_len == 32
     assert header.sequence == 7
     assert header.timestamp_ms == 123456
     assert header.sample_rate_hz == 10000
@@ -44,7 +44,56 @@ def test_packet_round_trip() -> None:
     assert header.frames == 40
     assert header.payload_bytes == 1360
     assert header.streaming is True
+    assert header.tick_valid is True
+    assert header.sync_role == 0
+    assert header.role_name == "standalone"
+    assert header.sync_tick == 7 * 40 + 39
     assert p.unpack_frames(payload, 17, 40) == values
+
+
+def test_legacy_v4_packet_still_decodes() -> None:
+    values = make_values()
+    packet = p.build_packet(
+        sequence=3,
+        timestamp_ms=1000,
+        sample_rate_hz=10000,
+        values=values,
+        version=4,
+    )
+
+    header, _payload = p.decode_packet(packet)
+
+    assert header.version == 4
+    assert header.header_len == 28
+    assert header.sync_tick is None
+    assert header.tick_valid is False
+
+
+def test_role_bits_follow_the_flags() -> None:
+    values = make_values()
+    for role, name in enumerate(p.ROLE_NAMES):
+        flags = p.FLAG_STREAMING | p.FLAG_TICK_VALID | (role << p.ROLE_SHIFT)
+        packet = p.build_packet(
+            sequence=0,
+            timestamp_ms=0,
+            sample_rate_hz=10000,
+            values=values,
+            flags=flags,
+            sync_tick=40,
+        )
+        header, _payload = p.decode_packet(packet)
+        assert header.sync_role == role
+        assert header.role_name == name
+
+
+def test_unknown_version_is_rejected() -> None:
+    values = make_values()
+    packet = bytearray(
+        p.build_packet(sequence=0, timestamp_ms=0, sample_rate_hz=10000, values=values)
+    )
+    packet[4] = 9
+    with pytest.raises(p.ProtocolError, match="version"):
+        p.decode_packet(bytes(packet))
 
 
 def test_crc_mismatch_is_rejected() -> None:

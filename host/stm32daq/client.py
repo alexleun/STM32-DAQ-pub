@@ -30,6 +30,8 @@ class SampleBlock:
     frames: int
     values: tuple[tuple[int, ...], ...]
     payload: bytes
+    sync_tick: int | None = None
+    role: str = "standalone"
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,7 @@ class ClientStats:
     link_up: bool | None
     board_tx: int
     connected: bool
+    fault: str = "none"
 
 
 BlockCallback = Callable[[SampleBlock], None]
@@ -175,6 +178,44 @@ class DaqClient:
         arguments = arguments.strip()
         return self._request("SIG" if not arguments else f"SIG {arguments}")
 
+    # -- shared clock ------------------------------------------------------
+
+    def sync(self, arguments: str = "") -> str:
+        """Run a `SYNC` subcommand ("" is the status query)."""
+        arguments = arguments.strip()
+        return self._request("SYNC" if not arguments else f"SYNC {arguments}")
+
+    def sync_status(self) -> dict[str, str]:
+        text = self.sync("status")
+        fields: dict[str, str] = {}
+        for token in text.split()[1:]:
+            if "=" in token:
+                key, value = token.split("=", 1)
+                fields[key] = value
+        return fields
+
+    def sync_role(self, role: str) -> str:
+        reply = self.sync(f"role {role}")
+        if not reply.startswith("OK SYNC ROLE"):
+            raise DaqError(reply)
+        try:
+            self.device = self.hello()
+        except DaqError:
+            pass
+        return reply
+
+    def sync_arm(self) -> str:
+        reply = self.sync("arm")
+        if not reply.startswith("OK SYNC ARM"):
+            raise DaqError(reply)
+        return reply
+
+    def sync_rate(self, hz: int) -> str:
+        reply = self.sync(f"rate {int(hz)}")
+        if not reply.startswith("OK SYNC RATE"):
+            raise DaqError(reply)
+        return reply
+
     # -- receive -----------------------------------------------------------
 
     def subscribe(self, callback: BlockCallback) -> None:
@@ -214,6 +255,8 @@ class DaqClient:
                 frames=header.frames,
                 values=values,
                 payload=payload,
+                sync_tick=header.sync_tick,
+                role=header.role_name,
             )
 
             with self._lock:
@@ -263,6 +306,7 @@ class DaqClient:
                 connected=bool(
                     self._last_packet_at is not None and silent < self.silent_timeout
                 ),
+                fault=self._last_status.get("fault", "none"),
             )
 
     def close(self) -> None:

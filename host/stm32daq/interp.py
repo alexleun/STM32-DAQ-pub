@@ -5,6 +5,7 @@ like the same command in a terminal, including its error messages.
 """
 from __future__ import annotations
 
+import time
 from typing import Callable
 
 from .client import DaqClient, DaqError
@@ -15,6 +16,10 @@ help                      this list
 info                      board identity, rate and channel names
 status                    stream counters and recording state
 rate <hz>                 set trigger rate (10000/5000/2000/1000)
+sync status               clock role, tick, latch epoch and offsets
+sync role <r>             set standalone, master or slave
+sync arm                  pulse SYNC on the master and latch the tick
+sync rate <hz>            set or label the shared clock rate
 sig [args]                PA4 signal generator: status, on, off, wave,
                           freq, amp, offset, reset
 stream start|stop         start or stop sample streaming
@@ -38,6 +43,7 @@ class Interpreter:
         self.schedule = schedule
         self.on_change = on_change
         self._streaming = False
+        self._clock: dict | None = None
 
     @property
     def streaming(self) -> bool:
@@ -63,6 +69,8 @@ class Interpreter:
                 return self._rate(parts[1:])
             if command == "sig":
                 return self._sig(parts[1:])
+            if command == "sync":
+                return self._sync(parts[1:])
             if command == "stream":
                 return self._stream(parts[1:])
             if command == "capture":
@@ -90,6 +98,7 @@ class Interpreter:
             f"device   : {device.name} fw={device.firmware} proto={device.proto}",
             f"board    : {device.board}  channels={device.channels} frames={device.frames}",
             f"rate     : {device.rate_hz} Hz",
+            f"clock    : {getattr(device, 'clock_role', 'standalone')}",
             "channels : " + ", ".join(device.names),
         ]
         return "\n".join(lines)
@@ -121,6 +130,56 @@ class Interpreter:
 
     def _sig(self, arguments: list[str]) -> str:
         return self.client.sig(" ".join(arguments))
+
+    def _sync(self, arguments: list[str]) -> str:
+        action = arguments[0].lower() if arguments else "status"
+        if action == "status":
+            fields = self.client.sync_status()
+            order = ("role", "tick", "latched", "epoch", "armed", "rate", "meas", "lost")
+            return " ".join(f"{key}={fields[key]}" for key in order if key in fields)
+        if action == "role":
+            if len(arguments) < 2:
+                return "ERR sync role expects standalone, master or slave"
+            reply = self.client.sync_role(arguments[1])
+            self._clock = None
+            self._changed()
+            return reply
+        if action == "arm":
+            before = self.client.sync_status()
+            reply = self.client.sync_arm()
+            self._clock = None
+            deadline = time.monotonic() + 0.5
+            after = before
+            while time.monotonic() < deadline:
+                after = self.client.sync_status()
+                try:
+                    if int(after.get("epoch", "0")) > int(before.get("epoch", "0")):
+                        break
+                except ValueError:
+                    break
+                time.sleep(0.02)
+            role = after.get("role", "standalone")
+            latched = after.get("latched", "no")
+            fresh = latched.isdigit()
+            self._clock = {
+                "role": role,
+                "master": self.client.board if role == "master" else None,
+                "armed": fresh,
+                "latched_tick": int(latched) if fresh else None,
+                "offset_ticks": 0 if role == "master" else None,
+            }
+            return reply
+        if action == "rate":
+            if len(arguments) < 2:
+                return "ERR sync rate expects 10000, 5000, 2000 or 1000"
+            try:
+                hz = int(arguments[1])
+            except ValueError:
+                return "ERR sync rate expects 10000, 5000, 2000 or 1000"
+            reply = self.client.sync_rate(hz)
+            self._changed()
+            return reply
+        return "ERR sync expects status, role, arm or rate"
 
     def _stream(self, arguments: list[str]) -> str:
         action = arguments[0].lower() if arguments else ""
@@ -155,7 +214,7 @@ class Interpreter:
             self.client.start()
             self._streaming = True
 
-        folder = self.session.start()
+        folder = self.session.start(clock=self._clock)
         if seconds > 0:
             if self.schedule is None:
                 self._stop_capture()

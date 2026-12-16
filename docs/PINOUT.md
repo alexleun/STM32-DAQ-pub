@@ -44,6 +44,24 @@ The output buffer cannot reach the supply rails: with a 3.3 V reference the
 bench measured roughly 61-4043 counts (about 50 mV to 3.26 V). Treat the ends of
 the range as clipped.
 
+## Shared clock bus (multi-board)
+
+| Signal | Pin | Header | Idle state |
+|---|---|---|---|
+| CLK | PA0 | Morpho header, labelled `PA0` on the silkscreen | input, pull-down (master: TIM2_CH1 AF push-pull) |
+| SYNC | PF14 | Arduino digital D4 (CN8) | input, pull-down (master: push-pull output) |
+| GND | adjacent GND | CN8 / Morpho GND | — |
+
+Both lines are 3.3 V CMOS. The pull-downs keep an unconnected input quiet; a
+slave that sees no edge for 10 ms faults with `SYNC CLOCK` instead of triggering
+on noise. Wire short leads and always connect the common ground.
+
+PA0 is shared with TIM2 channel 1, so a master drives a 10 kHz square wave (the
+timer update event that also triggers its own ADC). `DAQBoard.ioc` describes PA0
+and PF14 as rising-edge EXTI inputs with pull-downs at priority 3; the master
+switches PA0 to AF1 at run time and a standalone or slave board leaves it as an
+input. PA0 is **not** a user button: B1 stays on PC13.
+
 ## On-board functions
 
 | Function | Pin | Notes |
@@ -51,7 +69,7 @@ the range as clipped.
 | LD1 green | PB0 | active high, 1 Hz heartbeat |
 | LD2 blue | PB7 | active high, mode indicator |
 | LD3 red | PB14 | active high, button-held indicator |
-| B1 user button | PC13 or PA0 | active-high; PC13 uses no internal pull (external pull-down, CubeMX EXTI rising), PA0 wakeup uses pull-down |
+| B1 user button | PC13 | active-high, no internal pull (external pull-down, CubeMX EXTI rising) |
 | ST-LINK VCP TX | PD8 | USART3_TX (net `STLK_RX`) |
 | ST-LINK VCP RX | PD9 | USART3_RX (net `STLK_TX`) |
 | SWDIO | PA13 | debug |

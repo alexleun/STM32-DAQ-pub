@@ -71,6 +71,7 @@ typedef struct
     uint16_t samples[ACQ_BLOCK_SAMPLES]; /* frame-major: A0..A14,VREF,TEMP */
     uint32_t timestamp_ms;               /* HAL_GetTick() at publication */
     uint32_t sequence;                   /* accepted block sequence */
+    uint32_t sync_tick;                  /* trigger count of the last frame */
 } AcqBlock;
 
 typedef struct
@@ -83,8 +84,20 @@ typedef struct
     uint32_t sequence;    /* next accepted block sequence */
 } AcqStats;
 
-/** Validate the generated timing and start ADC DMA plus the TIM2 trigger. */
+/** Validate the generated timing and start ADC DMA plus the trigger source. */
 bool Acq_Init(void);
+
+/** Stop DMA and the trigger source without clearing a fault. */
+void Acq_Stop(void);
+
+/** Start the ADC DMA and the trigger source for the current clock role. */
+bool Acq_Start(void);
+
+/** Start one ADC sequence from a trigger ISR (TIM2 or the shared clock edge). */
+void Acq_TriggerFromISR(void);
+
+/** Enter the fault state from application code (for example SYNC CLOCK). */
+void Acq_RaiseFault(const char *reason);
 
 /** Pop one completed block. Returns false when the ring is empty. */
 bool Acq_PopBlock(AcqBlock *out);

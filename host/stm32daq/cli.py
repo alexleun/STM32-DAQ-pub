@@ -238,6 +238,36 @@ def cmd_rate(args: argparse.Namespace) -> int:
         client.close()
 
 
+def cmd_sync(args: argparse.Namespace) -> int:
+    client = _client(args)
+    try:
+        arguments = list(args.arguments)
+        action = arguments[0].lower() if arguments else "status"
+        if action in ("role", "rate"):
+            if len(arguments) < 2:
+                print(f"ERR sync {action} needs a value", file=sys.stderr)
+                return 1
+            reply = (
+                client.sync_role(arguments[1])
+                if action == "role"
+                else client.sync_rate(int(arguments[1]))
+            )
+            print(reply)
+            return 0
+        if action == "arm":
+            print(client.sync_arm())
+            return 0
+        fields = client.sync_status()
+        order = ("role", "tick", "latched", "epoch", "armed", "rate", "meas", "lost")
+        print(" ".join(f"{key}={fields[key]}" for key in order if key in fields))
+        return 0
+    except (DaqError, ValueError) as exc:
+        print(f"ERR sync: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        client.close()
+
+
 def cmd_sig(args: argparse.Namespace) -> int:
     client = _client(args)
     try:
@@ -328,6 +358,15 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common(rate)
     rate.add_argument("--hz", type=int, default=RATE_PRESETS[0], choices=RATE_PRESETS)
     rate.set_defaults(func=cmd_rate)
+
+    sync = subparsers.add_parser("sync", help="shared clock: role, arm, status")
+    _add_common(sync)
+    sync.add_argument(
+        "arguments",
+        nargs="*",
+        help="status, role <standalone|master|slave>, arm, rate <hz>",
+    )
+    sync.set_defaults(func=cmd_sync)
 
     sig = subparsers.add_parser("sig", help="control the PA4 signal generator")
     _add_common(sig)
