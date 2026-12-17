@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import struct
+from pathlib import Path
 
 import pytest
 
 from stm32daq import protocol as p
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def sample_hello(names: tuple[str, ...] = p.LAYOUTS[4]) -> str:
@@ -221,6 +224,102 @@ def test_parse_hello_reports_dio_bits() -> None:
 def test_parse_hello_rejects_other_text() -> None:
     with pytest.raises(p.ProtocolError):
         p.parse_hello("OK START 192.168.1.106:5001")
+
+
+def fixture_values(frames: int = 40, channels: int = 17) -> tuple[tuple[int, ...], ...]:
+    return tuple(
+        tuple((frame * channels + ch) * 7 + 3 & 0x0FFF for ch in range(channels))
+        for frame in range(frames)
+    )
+
+
+def fixture_dio(frames: int = 40) -> tuple[int, ...]:
+    return tuple((0x8001 ^ (frame * 0x0103)) & 0xFFFF for frame in range(frames))
+
+
+def test_v6_golden_fixture_1472_bytes() -> None:
+    raw = (FIXTURES / "v6_packet_1472.bin").read_bytes()
+    assert len(raw) == 1472
+
+    header, payload = p.decode_packet(raw)
+    assert header.version == 6
+    assert header.header_len == 32
+    assert header.flags == p.FLAG_STREAMING | p.FLAG_TICK_VALID
+    assert header.sequence == 0x10203040
+    assert header.timestamp_ms == 0x01020304
+    assert header.sample_rate_hz == 10000
+    assert header.channels == 17
+    assert header.frames == 40
+    assert header.payload_bytes == 1440
+    assert header.sync_tick == 0x11223344
+    assert header.crc16 == 0x7BA1
+    assert p.unpack_frames(payload, 17, 40) == fixture_values()
+    assert p.unpack_dio_frames(payload, 17, 40) == fixture_dio()
+    assert (
+        p.build_packet(
+            sequence=0x10203040,
+            timestamp_ms=0x01020304,
+            sample_rate_hz=10000,
+            values=fixture_values(),
+            version=6,
+            flags=p.FLAG_STREAMING | p.FLAG_TICK_VALID,
+            sync_tick=0x11223344,
+            dio=fixture_dio(),
+        )
+        == raw
+    )
+
+
+def test_v5_golden_fixture_1392_bytes() -> None:
+    raw = (FIXTURES / "v5_packet_1392.bin").read_bytes()
+    assert len(raw) == 1392
+
+    header, payload = p.decode_packet(raw)
+    assert header.version == 5
+    assert header.header_len == 32
+    assert header.sequence == 0x10203040
+    assert header.payload_bytes == 1360
+    assert header.sync_tick == 0x0A0B0C0D
+    assert header.crc16 == 0x79EE
+    assert p.unpack_frames(payload, 17, 40) == fixture_values()
+    assert (
+        p.build_packet(
+            sequence=0x10203040,
+            timestamp_ms=0x01020304,
+            sample_rate_hz=10000,
+            values=fixture_values(),
+            version=5,
+            flags=p.FLAG_STREAMING | p.FLAG_TICK_VALID,
+            sync_tick=0x0A0B0C0D,
+        )
+        == raw
+    )
+
+
+@pytest.mark.parametrize(
+    "packet",
+    [
+        (FIXTURES / "v6_packet_1472.bin").read_bytes(),
+        (FIXTURES / "v5_packet_1392.bin").read_bytes(),
+        p.build_packet(
+            sequence=0,
+            timestamp_ms=0,
+            sample_rate_hz=10000,
+            values=make_values(),
+            version=4,
+        ),
+    ],
+    ids=["v6", "v5", "v4"],
+)
+def test_oversized_datagram_is_rejected(packet: bytes) -> None:
+    with pytest.raises(p.ProtocolError, match="trailing bytes"):
+        p.decode_packet(packet + b"\x00")
+
+
+def test_truncated_payload_is_rejected() -> None:
+    raw = (FIXTURES / "v6_packet_1472.bin").read_bytes()
+    with pytest.raises(p.ProtocolError, match="short payload"):
+        p.decode_packet(raw[:-1])
 
 
 def test_layouts_match_header_counts() -> None:

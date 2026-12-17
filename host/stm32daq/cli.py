@@ -76,7 +76,9 @@ def _classify(average: float) -> str:
 def _status_line(stats: ClientStats) -> str:
     return (
         f"pps={stats.pps:6.1f} frames={stats.frames:8d} invalid={stats.invalid:3d} "
-        f"lost={stats.lost:4d} rate={stats.rate_hz:5d} "
+        f"lost={stats.lost:4d} gap={stats.sync_gaps:3d} "
+        f"missing={stats.missing_frames:6d} "
+        f"unknown={stats.timeline_unknown:2d} rate={stats.rate_hz:5d} "
         f"{'link' if stats.connected else 'silent'}"
     )
 
@@ -220,6 +222,12 @@ def cmd_capture(args: argparse.Namespace) -> int:
     print(f"frames  : {counts.get('frames', 0)}")
     print(f"invalid : {counts.get('invalid_packets', 0)}")
     print(f"lost    : {counts.get('lost_packets', 0)}")
+    print(
+        f"timeline: gaps={counts.get('sync_gaps', 0)} "
+        f"missing_frames={counts.get('missing_frames', 0)} "
+        f"unknown={counts.get('timeline_unknown', 0)} "
+        f"restarts={counts.get('timeline_restarts', 0)}"
+    )
     print(f"duration: {summary.get('duration_s', 0.0):.2f} s")
 
     if counts.get("blocks", 0) == 0:

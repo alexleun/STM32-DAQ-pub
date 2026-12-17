@@ -15,6 +15,7 @@ from pathlib import Path
 from .client import DaqClient, SampleBlock
 from .paths import resolve_capture_root
 from .recorder import CsvSink, Recorder
+from .timeline import TimelineTracker, describe_event
 
 
 class SessionError(RuntimeError):
@@ -54,6 +55,7 @@ class Session:
         self._expected_seq: int | None = None
         self._blocks = 0
         self._frames = 0
+        self._timeline = TimelineTracker()
 
     # -- state -------------------------------------------------------------
 
@@ -117,6 +119,7 @@ class Session:
             self._expected_seq = None
             self._blocks = 0
             self._frames = 0
+            self._timeline = TimelineTracker()
 
             recorder = Recorder(CsvSink(self.capture_root, flush_interval=self.flush_interval))
             recorder.open(
@@ -145,6 +148,10 @@ class Session:
                 "frames": self._frames,
                 "invalid_packets": stats.invalid,
                 "lost_packets": stats.lost,
+                "sync_gaps": self._timeline.gap_events,
+                "missing_frames": self._timeline.missing_frames,
+                "timeline_unknown": self._timeline.unknown_events,
+                "timeline_restarts": self._timeline.restart_events,
             },
         }
         assert self._recorder is not None
@@ -176,6 +183,18 @@ class Session:
                     gap = (block.sequence - self._expected_seq) & 0xFFFFFFFF
                     self._recorder.event(self._last_time_s, f"sequence gap {gap} packets")
                 self._expected_seq = (block.sequence + 1) & 0xFFFFFFFF
+
+            timeline_event = self._timeline.update(
+                sync_tick=block.sync_tick,
+                tick_valid=block.sync_tick is not None,
+                frames=block.frames,
+                timestamp_ms=block.timestamp_ms,
+                sequence=block.sequence,
+                sample_rate_hz=block.sample_rate_hz,
+                role=block.role,
+            )
+            if timeline_event is not None:
+                self._recorder.event(self._last_time_s, describe_event(timeline_event))
 
             when = (block.timestamp_ms - self._t0_board) / 1000.0
             self._last_time_s = when

@@ -12,6 +12,10 @@ implementation.
 - **v0.2.0** released publicly: UDP protocol v6 with synchronous 16-bit DIO
   capture on every trigger, host `DIO` column/metadata and **Digital inputs**
   dock (firmware + host assets, wiki and release notes updated).
+- **v0.2.1** released: protocol and host hardening follow-ups (strict v6
+  length validation, host `sync_tick` discontinuity detection, checked console
+  numeric input, split UDP counters, startup network fault persistence) and
+  V6-01 alignment investigation; Protocol v6 wire format unchanged.
 
 ## Backlog (in suggested order)
 

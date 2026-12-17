@@ -84,6 +84,7 @@ def test_invalid_packets_raise_a_visible_warning(window: MainWindow) -> None:
     window._apply_stats(clean)
     assert window._labels["invalid"].text() == "invalid=0"
     assert window._labels["invalid"].styleSheet() == ""
+    assert window._labels["gap"].text() == "gap=0"
 
     dirty = ClientStats(
         packets=10,
@@ -100,6 +101,32 @@ def test_invalid_packets_raise_a_visible_warning(window: MainWindow) -> None:
     window._apply_stats(dirty)
     assert window._labels["invalid"].text() == "INVALID 3"
     assert "c0392b" in window._labels["invalid"].styleSheet()
+
+
+def test_timeline_gap_label_is_separate_from_lost(window: MainWindow) -> None:
+    stats = ClientStats(
+        packets=10,
+        frames=400,
+        invalid=0,
+        lost=2,
+        pps=250.0,
+        rate_hz=10000,
+        silent_s=0.0,
+        link_up=True,
+        board_tx=10,
+        connected=True,
+        sync_gaps=3,
+        missing_frames=120,
+        timeline_unknown=1,
+        timeline_restarts=1,
+    )
+    window._apply_stats(stats)
+    assert window._labels["lost"].text() == "lost=2"
+    assert window._labels["gap"].text() == "gap=3+?1"
+    tip = window._labels["gap"].toolTip()
+    assert "missing_frames=120" in tip
+    assert "unknown=1" in tip
+    assert "restarts=1" in tip
 
 
 def test_console_changes_rate_and_reports_status(window: MainWindow, qapp) -> None:

@@ -216,7 +216,7 @@ def main() -> int:
             elif channels != len(names):
                 invalid += 1
                 continue
-            if len(data) < header_len + payload_bytes:
+            if len(data) != header_len + payload_bytes:
                 invalid += 1
                 continue
 

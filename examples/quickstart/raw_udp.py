@@ -80,7 +80,9 @@ def main() -> int:
             body = datagram[header_len:header_len + payload_bytes]
             analog_bytes = frames * channels * 2
             expected_payload = analog_bytes + (frames * 2 if version >= 6 else 0)
-            if len(body) != payload_bytes or payload_bytes != expected_payload or crc16_ccitt(body) != crc:
+            if (len(datagram) != header_len + payload_bytes or
+                    len(body) != payload_bytes or payload_bytes != expected_payload or
+                    crc16_ccitt(body) != crc):
                 continue
             dio = (
                 struct.unpack_from(f"<{frames}H", body, analog_bytes)

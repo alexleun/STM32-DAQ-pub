@@ -137,6 +137,8 @@ def test_status_mentions_stream_and_recording(tmp_path: Path) -> None:
     assert "stream=off" in text
     assert "recording=off" in text
     assert "pps=" in text
+    assert "gap=0" in text
+    assert "lost=0" in text
 
 
 def test_sig_forwards_arguments(tmp_path: Path) -> None:

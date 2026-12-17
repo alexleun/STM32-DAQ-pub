@@ -22,6 +22,7 @@
 #include "acq.h"
 #include "main.h"
 #include "net_udp.h"
+#include "num_parse.h"
 
 extern TIM_HandleTypeDef htim2;
 
@@ -464,15 +465,33 @@ bool ClockSync_Execute(const char *args, char *reply, size_t len)
 
     if (strncasecmp(args, "rate ", 5u) == 0)
     {
-        char *end = NULL;
-        const unsigned long hz = strtoul(args + 5, &end, 10);
-
-        while ((end != NULL) && ((*end == ' ') || (*end == '\t')))
+        const char *p = args + 5;
+        while ((*p == ' ') || (*p == '\t'))
         {
-            end++;
+            p++;
+        }
+        const char *token_end = p;
+        while ((*token_end != '\0') && (*token_end != ' ') && (*token_end != '\t'))
+        {
+            token_end++;
+        }
+        const size_t token_len = (size_t)(token_end - p);
+        while ((*token_end == ' ') || (*token_end == '\t'))
+        {
+            token_end++;
         }
 
-        if ((end == (args + 5)) || (end == NULL) || (*end != '\0') || (hz == 0ul))
+        char work[24];
+        uint32_t hz = 0u;
+        if ((token_len == 0u) || (token_len >= sizeof(work)) ||
+            (*token_end != '\0'))
+        {
+            (void)snprintf(reply, len, "ERR SYNC RATE <hz>");
+            return false;
+        }
+        memcpy(work, p, token_len);
+        work[token_len] = '\0';
+        if (!Num_ParseU32(work, &hz) || (hz == 0u))
         {
             (void)snprintf(reply, len, "ERR SYNC RATE <hz>");
             return false;
@@ -482,7 +501,7 @@ bool ClockSync_Execute(const char *args, char *reply, size_t len)
         {
             /* The slave does not own the rate; this only labels its status and
                packet header. */
-            s_nominal_rate = (uint32_t)hz;
+            s_nominal_rate = hz;
             (void)snprintf(reply, len, "OK SYNC RATE %lu (slave label)",
                            (unsigned long)s_nominal_rate);
             return true;
@@ -494,7 +513,7 @@ bool ClockSync_Execute(const char *args, char *reply, size_t len)
             return false;
         }
 
-        if (!Acq_SetRate((uint32_t)hz))
+        if (!Acq_SetRate(hz))
         {
             (void)snprintf(reply, len, "ERR SYNC RATE (10000, 5000, 2000, 1000)");
             return false;

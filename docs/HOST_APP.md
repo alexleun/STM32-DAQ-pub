@@ -387,9 +387,10 @@ answered but no data (firewall), and no host adapter on the board's subnet
 | Field | Meaning |
 |---|---|
 | `pps` | packets received per second |
-| `lost` | sequence gaps seen by the host (network loss) |
-| `invalid` | packets that failed the header or CRC check; turns red |
-| `skip` | the board's own transmit-skip counter from `STATUS` |
+| `lost` | sequence gaps seen by the host (UDP packet loss; semantics unchanged) |
+| `gap` | acquisition timeline discontinuities detected from `sync_tick`; `+?N` shows unknown discontinuities (hover for missing frames/restarts) |
+| `invalid` | packets that failed the header, length or CRC check; turns red |
+| `skip` | the board's legacy total transmit-skip counter from `STATUS` |
 | `rate` | sample rate reported in the packet header |
 | `clock` | clock role and trigger tick; turns red on `SYNC CLOCK` |
 | `offset` | this board's tick offset to the master after an arm |
@@ -399,10 +400,13 @@ answered but no data (firewall), and no host adapter on the board's subnet
 | `temp` | internal die temperature in °C (see the offset above) |
 | `rec` | recording state, elapsed time and projected size |
 
-Known limitation: the firmware does not report its receive-ring drop counter
-over `STATUS`, so a board-side drop that never reaches the network is not
-visible in the window. It appears only as missing time in the capture. A small
-firmware change could add `drop=` to the `STATUS` reply.
+The board still does not report its receive-ring drop counter over `STATUS`, so
+the host cannot label a local gap as specifically a ring drop versus a TX skip;
+the `sync_tick` gap detector does surface the resulting acquisition timeline
+discontinuity in the `gap` field, `events.log` and `meta.json` counts. The host
+distinguishes confident forward gaps, explicit restarts and unknown
+discontinuities; 32-bit `sync_tick` wraparound is handled separately. A small
+future firmware change can add `drop=` to `STATUS` for finer local classification.
 
 ## Capture location
 
@@ -412,7 +416,7 @@ Recordings default to `Documents\STM32-DAQ\captures`, one folder per run:
 2026-12-02_140512_192.168.1.51\
   data.csv      one row per frame, full rate, logged channels only
   meta.json     HELLO identity, all channels with logged flags, CSV columns, rate, operator, anchors
-  events.log    start/stop, rate changes, markers, sequence gaps
+  events.log    start/stop, rate changes, markers, sequence gaps and sync_tick timeline events
 ```
 
 `meta.json` is the data dictionary: channel names, units and scale live there, so

@@ -137,7 +137,7 @@ def capture(board: tuple[str, int], data_port: int, seconds: float,
              channels, nframes, payload_bytes, crc) = fields[:11]
             if channels != len(pkt_layout):
                 continue
-            if len(data) < header_len + payload_bytes:
+            if len(data) != header_len + payload_bytes:
                 continue
             payload = data[header_len:header_len + payload_bytes]
             analog_bytes = nframes * channels * 2

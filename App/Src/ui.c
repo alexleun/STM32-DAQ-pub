@@ -10,6 +10,7 @@
 #include "dio.h"
 #include "main.h"
 #include "net_udp.h"
+#include "num_parse.h"
 #include "sig_gen.h"
 #include "lan8742.h"
 
@@ -47,6 +48,7 @@ static const char *ui_phy_link(void)
 #define BUTTON_DEBOUNCE_MS  30u
 #define LONG_PRESS_MS       2000u
 #define SHORT_PRESS_MAX_MS  1000u
+#define DEBUG_MAX_MS        3600000u
 
 /* B1 is on PC13 (SB173 ON / SB180 OFF). PA0 belongs to the shared clock bus, so
    it is not polled as a button any more. */
@@ -185,9 +187,13 @@ static void ui_print_detailed(void)
            (unsigned long)a.dma_errors);
     printf("rate   : %lu Hz (presets 10000/5000/2000/1000)\r\n",
            (unsigned long)Acq_GetRate());
-    printf("net    : link=%s stream=%s tx=%lu skip=%lu dst=%u.%u.%u.%u:%u\r\n",
+    printf("net    : link=%s stream=%s tx=%lu skip=%lu test_skip=%lu "
+           "pbuf_alloc_fail=%lu udp_send_fail=%lu link_unavailable=%lu "
+           "dst=%u.%u.%u.%u:%u\r\n",
            n.link_up ? "up" : "down", n.streaming ? "on" : "off",
            (unsigned long)n.tx_packets, (unsigned long)n.skipped,
+           (unsigned long)n.test_skip, (unsigned long)n.pbuf_alloc_fail,
+           (unsigned long)n.udp_send_fail, (unsigned long)n.link_unavailable,
            n.dest_ip[0], n.dest_ip[1], n.dest_ip[2], n.dest_ip[3],
            (unsigned)n.dest_port);
     printf("button : presses=%lu PC13=%d\r\n",
@@ -337,13 +343,10 @@ static void ui_execute_command(void)
     }
     else if (strncasecmp(cmd, "rate ", 5u) == 0)
     {
-        char *end = NULL;
-        const unsigned long hz = strtoul(cmd + 5, &end, 10);
-
-        while ((end != NULL) && ((*end == ' ') || (*end == '\t')))
-        {
-            end++;
-        }
+        char *save = NULL;
+        char *arg = strtok_r(cmd + 5, " \t", &save);
+        char *extra = strtok_r(NULL, " \t", &save);
+        uint32_t hz = 0u;
 
         if (ClockSync_Role() == CLOCK_ROLE_SLAVE)
         {
@@ -353,8 +356,8 @@ static void ui_execute_command(void)
         {
             printf("ERR rate busy (stop the stream first)\r\n");
         }
-        else if ((end == (cmd + 5)) || (end == NULL) || (*end != '\0') ||
-                 !Acq_SetRate((uint32_t)hz))
+        else if ((arg == NULL) || (extra != NULL) || !Num_ParseU32(arg, &hz) ||
+                 !Acq_SetRate(hz))
         {
             printf("ERR rate expects 10000, 5000, 2000 or 1000\r\n");
         }
@@ -397,12 +400,25 @@ static void ui_execute_command(void)
         {
             char *ip = strtok_r(NULL, " \t", &save);
             char *port = strtok_r(NULL, " \t", &save);
-            uint16_t p = (port != NULL) ? (uint16_t)atoi(port) : (uint16_t)NET_DATA_PORT;
+            char *extra = strtok_r(NULL, " \t", &save);
+            uint32_t port_value = NET_DATA_PORT;
+            bool port_ok = (extra == NULL);
 
-            if (Net_Start(ip, p))
+            if (port_ok && (port != NULL) &&
+                (!Num_ParseU32(port, &port_value) ||
+                 (port_value < 1024u) || (port_value > 65535u)))
+            {
+                port_ok = false;
+            }
+
+            if (!port_ok)
+            {
+                printf("ERR stream start port 1024-65535\r\n");
+            }
+            else if (Net_Start(ip, (uint16_t)port_value))
             {
                 printf("OK stream -> %s:%u\r\n",
-                       (ip != NULL) ? ip : NET_DEFAULT_IP, (unsigned)p);
+                       (ip != NULL) ? ip : NET_DEFAULT_IP, (unsigned)port_value);
             }
             else
             {
@@ -457,9 +473,22 @@ static void ui_execute_command(void)
                  ((strcasecmp(sub, "stall") == 0) || (strcasecmp(sub, "txskip") == 0)))
         {
             char *arg = strtok_r(NULL, " \t", &save);
-            const uint32_t ms = (arg != NULL) ? (uint32_t)strtoul(arg, NULL, 10) : 1000u;
+            char *extra = strtok_r(NULL, " \t", &save);
+            uint32_t ms = 1000u;
+            bool valid = (extra == NULL);
 
-            if (strcasecmp(sub, "stall") == 0)
+            if (valid && (arg != NULL) &&
+                (!Num_ParseU32(arg, &ms) || (ms > DEBUG_MAX_MS)))
+            {
+                valid = false;
+            }
+
+            if (!valid)
+            {
+                printf("ERR debug stall/txskip expects 0-%lu ms\r\n",
+                       (unsigned long)DEBUG_MAX_MS);
+            }
+            else if (strcasecmp(sub, "stall") == 0)
             {
                 App_TestStall(ms);
                 printf("OK debug stall %lu ms\r\n", (unsigned long)ms);

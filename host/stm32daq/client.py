@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from . import protocol as p
+from .timeline import TimelineTracker
 
 
 class DaqError(RuntimeError):
@@ -56,6 +57,10 @@ class ClientStats:
     board_tx: int
     connected: bool
     fault: str = "none"
+    sync_gaps: int = 0
+    missing_frames: int = 0
+    timeline_unknown: int = 0
+    timeline_restarts: int = 0
 
 
 BlockCallback = Callable[[SampleBlock], None]
@@ -99,6 +104,7 @@ class DaqClient:
         self._last_packet_at: float | None = None
         self._recent: deque[float] = deque(maxlen=1024)
         self._last_status: dict[str, str] = {}
+        self._timeline = TimelineTracker()
 
     # -- discovery ---------------------------------------------------------
 
@@ -160,10 +166,14 @@ class DaqClient:
             raise DaqError(reply)
         with self._lock:
             self._expected_seq = None
+            self._timeline.reset_baseline()
         return reply
 
     def stop(self) -> str:
-        return self._request("STOP")
+        reply = self._request("STOP")
+        with self._lock:
+            self._timeline.reset_baseline()
+        return reply
 
     def status(self) -> dict[str, str]:
         text = self._request("STATUS")
@@ -342,6 +352,15 @@ class DaqClient:
                     if gap:
                         self._lost += gap
                     self._expected_seq = (header.sequence + 1) & 0xFFFFFFFF
+                self._timeline.update(
+                    sync_tick=header.sync_tick,
+                    tick_valid=bool(header.tick_valid and header.sync_tick is not None),
+                    frames=header.frames,
+                    timestamp_ms=header.timestamp_ms,
+                    sequence=header.sequence,
+                    sample_rate_hz=header.sample_rate_hz,
+                    role=header.role_name,
+                )
                 self._packets += 1
                 self._frames += header.frames
                 self._last_rate = header.sample_rate_hz
@@ -381,6 +400,10 @@ class DaqClient:
                     self._last_packet_at is not None and silent < self.silent_timeout
                 ),
                 fault=self._last_status.get("fault", "none"),
+                sync_gaps=self._timeline.gap_events,
+                missing_frames=self._timeline.missing_frames,
+                timeline_unknown=self._timeline.unknown_events,
+                timeline_restarts=self._timeline.restart_events,
             )
 
     def close(self) -> None:

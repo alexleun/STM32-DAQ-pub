@@ -18,6 +18,7 @@
 #include "clock_sync.h"
 #include "dio.h"
 #include "main.h"
+#include "num_parse.h"
 #include "sig_gen.h"
 #include "lwip/ip_addr.h"
 #include "lwip/netif.h"
@@ -46,8 +47,8 @@ _Static_assert(sizeof(DaqHeader) == 32u, "DAQ header must be 32 bytes");
 _Static_assert(offsetof(AcqBlock, dio) == sizeof(((AcqBlock *)0)->samples),
                "AcqBlock DIO trailer must follow the analog samples");
 _Static_assert(sizeof(DaqHeader) + sizeof(((AcqBlock *)0)->samples) +
-                   sizeof(((AcqBlock *)0)->dio) <= 1472u,
-               "DAQ datagram must fit one Ethernet frame without IP fragmentation");
+                   sizeof(((AcqBlock *)0)->dio) == 1472u,
+               "DAQ datagram must be exactly one Ethernet frame without IP fragmentation");
 
 #define NET_PROTOCOL_VERSION    6u
 #define NET_FIRMWARE_VERSION    "1.0.0"
@@ -70,6 +71,10 @@ static bool s_streaming;
 static uint32_t s_sequence;
 static uint32_t s_tx_packets;
 static uint32_t s_skipped;
+static uint32_t s_test_skip;
+static uint32_t s_pbuf_alloc_fail;
+static uint32_t s_udp_send_fail;
+static uint32_t s_link_unavailable;
 static uint32_t s_start_rejects;
 static uint32_t s_test_skip_until;
 static bool s_test_link_down;
@@ -298,13 +303,20 @@ void Net_Stop(void)
 
 void Net_SendBlock(const AcqBlock *block)
 {
-    if (!s_streaming || !Net_IsLinkUp() || (block == NULL))
+    if (!s_streaming || (block == NULL))
     {
+        return;
+    }
+
+    if (!Net_IsLinkUp())
+    {
+        s_link_unavailable++;
         return;
     }
 
     if ((int32_t)(HAL_GetTick() - s_test_skip_until) < 0)
     {
+        s_test_skip++;
         s_skipped++;
         return;
     }
@@ -330,6 +342,7 @@ void Net_SendBlock(const AcqBlock *block)
     struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, total, PBUF_RAM);
     if (p == NULL)
     {
+        s_pbuf_alloc_fail++;
         s_skipped++;
         return;
     }
@@ -348,6 +361,7 @@ void Net_SendBlock(const AcqBlock *block)
     }
     else
     {
+        s_udp_send_fail++;
         s_skipped++;
     }
 }
@@ -358,6 +372,10 @@ void Net_GetStats(NetStats *out)
     out->streaming = s_streaming && out->link_up;
     out->tx_packets = s_tx_packets;
     out->skipped = s_skipped;
+    out->test_skip = s_test_skip;
+    out->pbuf_alloc_fail = s_pbuf_alloc_fail;
+    out->udp_send_fail = s_udp_send_fail;
+    out->link_unavailable = s_link_unavailable;
     out->start_rejects = s_start_rejects;
     memcpy(out->dest_ip, &s_dest, sizeof(out->dest_ip));
     memcpy(out->board_ip, netif_ip4_addr(&gnetif), sizeof(out->board_ip));
@@ -368,6 +386,10 @@ void Net_ResetStats(void)
 {
     s_tx_packets = 0u;
     s_skipped = 0u;
+    s_test_skip = 0u;
+    s_pbuf_alloc_fail = 0u;
+    s_udp_send_fail = 0u;
+    s_link_unavailable = 0u;
     s_start_rejects = 0u;
 }
 
@@ -405,16 +427,13 @@ static void udp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p,
 
         if (len > 5u)
         {
-            char *end = NULL;
-            const unsigned long value = strtoul(cmd + 6, &end, 10);
-
-            while ((end != NULL) && ((*end == ' ') || (*end == '\t')))
+            const char *p = cmd + 5;
+            while ((*p == ' ') || (*p == '\t'))
             {
-                end++;
+                p++;
             }
-
-            if ((end == (cmd + 6)) || (end == NULL) || (*end != '\0') ||
-                (value < 1024u) || (value > 65535u))
+            uint32_t value = 0u;
+            if (!Num_ParseU32(p, &value) || (value < 1024u) || (value > 65535u))
             {
                 port_ok = false;
             }
@@ -453,14 +472,20 @@ static void udp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p,
     }
     else if (strcasecmp(cmd, "STATUS") == 0)
     {
-        char reply[200];
+        char reply[320];
         (void)snprintf(reply, sizeof(reply),
-                       "STATUS link=%s stream=%s tx=%lu skip=%lu channels=%u "
+                       "STATUS link=%s stream=%s tx=%lu skip=%lu "
+                       "test_skip=%lu pbuf_alloc_fail=%lu udp_send_fail=%lu "
+                       "link_unavailable=%lu channels=%u "
                        "rate=%lu port=%u clock=%s tick=%lu fault=%s",
                        Net_IsLinkUp() ? "up" : "down",
                        Net_IsStreaming() ? "on" : "off",
                        (unsigned long)s_tx_packets,
                        (unsigned long)s_skipped,
+                       (unsigned long)s_test_skip,
+                       (unsigned long)s_pbuf_alloc_fail,
+                       (unsigned long)s_udp_send_fail,
+                       (unsigned long)s_link_unavailable,
                        (unsigned)ACQ_CHANNELS,
                        (unsigned long)Acq_GetRate(),
                        (unsigned)s_dest_port,
@@ -479,13 +504,13 @@ static void udp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p,
     }
     else if (strncasecmp(cmd, "RATE ", 5u) == 0)
     {
-        char *end = NULL;
-        const unsigned long hz = strtoul(cmd + 5, &end, 10);
-
-        while ((end != NULL) && ((*end == ' ') || (*end == '\t')))
+        const char *p = cmd + 5;
+        while ((*p == ' ') || (*p == '\t'))
         {
-            end++;
+            p++;
         }
+        uint32_t hz = 0u;
+        const bool valid = Num_ParseU32(p, &hz);
 
         if (ClockSync_Role() == CLOCK_ROLE_SLAVE)
         {
@@ -495,8 +520,7 @@ static void udp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p,
         {
             send_reply(addr, port, "ERR RATE BUSY");
         }
-        else if ((end == (cmd + 5)) || (end == NULL) || (*end != '\0') ||
-                 !Acq_SetRate((uint32_t)hz))
+        else if (!valid || !Acq_SetRate(hz))
         {
             send_reply(addr, port, "ERR RATE (10000, 5000, 2000, 1000)");
         }

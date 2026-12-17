@@ -77,9 +77,18 @@ Facts about a block (`SampleBlock`):
 | `dio` | protocol v6: tuple of 40 16-bit DIO words (one per frame, bit N = DIO<N>/PE<N>); `None` for v1-v5 |
 
 Use `client.snapshot()` for health counters (`packets`, `frames`, `invalid`,
-`lost`, `pps`, `rate_hz`, `connected`, `fault`) and `client.status()` for the
-board's own `STATUS` reply as a dict (`link`, `stream`, `tx`, `skip`, `rate`,
-`clock`, `tick`, `fault`). Both are safe to call while streaming.
+`lost`, `sync_gaps`, `missing_frames`, `timeline_unknown`, `timeline_restarts`,
+`pps`, `rate_hz`, `connected`, `fault`) and `client.status()` for the board's
+own `STATUS` reply as a dict (`link`, `stream`, `tx`, `skip`, `test_skip`,
+`pbuf_alloc_fail`, `udp_send_fail`, `link_unavailable`, `rate`, `clock`,
+`tick`, `fault`). Both are safe to call while streaming.
+
+`lost` remains the UDP header-sequence-gap count. `sync_gaps` and
+`missing_frames` count confident forward `sync_tick` discontinuities (for
+example local ring drops or TX skips that do not advance the packet sequence);
+`timeline_unknown` counts discontinuities that could not be confidently
+classified, and `timeline_restarts` counts explicit restart/epoch re-anchors.
+32-bit `sync_tick` wraparound is handled separately from restarts.
 
 To try this without hardware, run the built-in simulator in the same process:
 
@@ -123,8 +132,11 @@ v6 a `DIO` column is appended with four lowercase hex digits per frame;
 column `DIO`, encoding `hex4`). `time_s` is seconds since capture start;
 samples stay raw counts. `meta.json` is the data dictionary: channel
 descriptors, the logged flags, the wall-clock anchor and a `clock` object
-(role, master address, armed flag, latched tick, offset in ticks). Never
-separate a CSV from its `meta.json`.
+(role, master address, armed flag, latched tick, offset in ticks). The
+`counts` object also records `lost_packets` (UDP sequence gaps) separately from
+`sync_gaps`, `missing_frames`, `timeline_unknown` and `timeline_restarts`;
+timeline events are also written to `events.log` (CSV columns are unchanged).
+Never separate a CSV from its `meta.json`.
 
 `session.recording`, `session.folder` and `session.elapsed_s` let a UI show
 progress. A capture is refused while another session is recording on that
@@ -338,6 +350,19 @@ The serial CLI has deterministic test hooks: `debug fault`, `debug stall
 <ms>`, `debug txskip <ms>`, `debug linkdown` / `debug linkup`, plus `sync ...`
 and `sig ...` (see [UDP_PROTOCOL.md](UDP_PROTOCOL.md) and
 [DEVELOPMENT.md](DEVELOPMENT.md)).
+
+**Serial RX pacing note:** the serial console uses single-byte interrupt RX
+with blocking echo. Very fast, unpaced scripted writes at 115200 can drop
+characters/echo bytes; use normal terminal pace or pace automated serial
+commands (~2 ms per character). This is tracked with AUD-11 and does not affect
+the UDP stream or recorded data.
+
+**V6-01 known conditional limitation:** the current acquisition firmware
+assumes every trigger starts one conversion on both ADC1 and ADC3. A missed or
+delayed `SWSTART` can shift analog/DIO frames without the existing duplicate-
+half `ADC sync` fault; the investigation and proposed future guard are in
+[V6_ALIGNMENT_INVESTIGATION.md](V6_ALIGNMENT_INVESTIGATION.md). Normal 36 MHz
+bench runs are clean, and no acquisition-core change was made in v0.2.1.
 
 ---
 

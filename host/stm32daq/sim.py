@@ -44,6 +44,7 @@ class _State:
     dio_pull: str = "down"
     dio_ext_mask: int = 0
     dio_ext_value: int = 0
+    drop_packets: int = 0
 
 
 class _SyncBus:
@@ -158,6 +159,32 @@ class Simulator:
             self._state.dio_ext_mask = int(mask) & 0xFFFF
             self._state.dio_ext_value = int(value) & 0xFFFF
 
+    def inject_sync_gap(self, blocks: int) -> None:
+        """Test hook: advance tick/time as if ``blocks`` local blocks were omitted.
+
+        Sequence numbers stay contiguous, modelling a local acquisition/ring/TX
+        timeline gap that is invisible to the UDP sequence-gap counter.
+        """
+        blocks = int(blocks)
+        if blocks <= 0:
+            return
+        with self._lock:
+            state = self._state
+            frames = blocks * self.frames
+            state.tick = (state.tick + frames) & 0xFFFFFFFF
+            state.sample_index += frames
+            state.board_ms = (
+                state.board_ms + round(frames * 1000.0 / state.rate_hz)
+            ) & 0xFFFFFFFF
+
+    def drop_next_packets(self, count: int) -> None:
+        """Test hook: drop the next ``count`` packets on the wire.
+
+        Sequence, tick and sample time still advance, modelling network loss.
+        """
+        with self._lock:
+            self._state.drop_packets = max(0, int(count))
+
     def hello_text(self) -> str:
         with self._lock:
             state = self._state
@@ -210,7 +237,9 @@ class Simulator:
                 elif upper == "STATUS":
                     reply = (
                         f"STATUS link=up stream={'on' if state.streaming else 'off'} "
-                        f"tx={state.tx_packets} skip=0 channels={self.channels} "
+                        f"tx={state.tx_packets} skip=0 test_skip=0 "
+                        f"pbuf_alloc_fail=0 udp_send_fail=0 link_unavailable=0 "
+                        f"channels={self.channels} "
                         f"rate={state.rate_hz} "
                         f"port={state.dest[1] if state.dest else self.data_port} "
                         f"clock={state.role} tick={state.tick} fault=none"
@@ -537,7 +566,11 @@ class Simulator:
                 catch_up = max(1, min(behind, 8))
                 packets = []
                 for _ in range(catch_up):
-                    packets.append(self._build_block(state))
+                    packet = self._build_block(state)
+                    if state.drop_packets > 0:
+                        state.drop_packets -= 1
+                    else:
+                        packets.append(packet)
                 dest = state.dest
                 fired = state.arm_fired
                 state.arm_fired = False

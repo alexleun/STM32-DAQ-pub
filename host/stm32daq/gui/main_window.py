@@ -358,8 +358,8 @@ class MainWindow(QMainWindow):
 
         self._labels: dict[str, QLabel] = {}
         for key in (
-            "pps", "lost", "invalid", "skip", "rate", "clock", "offset", "dio",
-            "vref", "temp", "phy", "rec",
+            "pps", "lost", "gap", "invalid", "skip", "rate", "clock", "offset",
+            "dio", "vref", "temp", "phy", "rec",
         ):
             label = QLabel(f"{key}=-")
             label.setMinimumWidth(70)
@@ -946,6 +946,16 @@ class MainWindow(QMainWindow):
     def _apply_stats(self, stats: ClientStats) -> None:
         self._labels["pps"].setText(f"pps={stats.pps:.0f}")
         self._labels["lost"].setText(f"lost={stats.lost}")
+        gap_text = f"gap={stats.sync_gaps}"
+        if stats.timeline_unknown:
+            gap_text += f"+?{stats.timeline_unknown}"
+        self._labels["gap"].setText(gap_text)
+        self._labels["gap"].setToolTip(
+            f"acquisition timeline gaps={stats.sync_gaps}, "
+            f"missing_frames={stats.missing_frames}, "
+            f"unknown={stats.timeline_unknown}, "
+            f"restarts={stats.timeline_restarts} (separate from UDP lost)"
+        )
         self._labels["rate"].setText(f"rate={stats.rate_hz}")
         self._labels["invalid"].setText(
             "invalid=0" if not stats.invalid else f"INVALID {stats.invalid}"

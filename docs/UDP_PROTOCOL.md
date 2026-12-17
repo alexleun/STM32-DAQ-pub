@@ -20,7 +20,7 @@ or no terminator.
 |---|---|---|
 | `START [<port>]` | `OK START <ip>:<port>` | Stream to the sender on port 5001, or on the given port (1024-65535) |
 | `STOP` | `OK STOP` | Stop the stream |
-| `STATUS` | `STATUS link=<up/down> stream=<on/off> tx=<n> skip=<n> channels=<n> rate=<hz> port=<port> clock=<role> tick=<n> fault=<none/sync-clock/acq>` | Query state, counters, role, tick and fault |
+| `STATUS` | `STATUS link=<up/down> stream=<on/off> tx=<n> skip=<n> test_skip=<n> pbuf_alloc_fail=<n> udp_send_fail=<n> link_unavailable=<n> channels=<n> rate=<hz> port=<port> clock=<role> tick=<n> fault=<none/sync-clock/acq>` | Query state, counters, role, tick and fault |
 | `HELLO` / `INFO` | identity line + one `CH` line per channel + `CHEND` | Discover identity, capability and channel metadata |
 | `RATE <hz>` | `OK RATE <hz>` | Select the trigger rate (standalone/master only) |
 | `SYNC ...` | `SYNC ...` / `OK SYNC ...` | Shared clock: role, arm, status, rate |
@@ -40,6 +40,12 @@ host runs one receiver per port.
 refused with `ERR RATE (the master owns the rate)`. Changing the rate resets the
 TIM2 counter, so at most one trigger interval is elongated; the next packet
 header carries the new `sample_rate_hz`.
+
+In `STATUS`, legacy `skip` keeps its original meaning: the sum of simulated TX
+skips, `pbuf` allocation failures and `udp_sendto` failures. `link_unavailable`
+is reported separately for send attempts refused while streaming with the link
+down, and is not included in legacy `skip`. `skip=<n>` is retained so existing
+hosts keep working; the new tokens are additive.
 
 ### Shared clock (`SYNC`)
 
@@ -168,8 +174,12 @@ shared-clock tick.
 
 All fit below the Ethernet MTU, so there is no IP fragmentation. The v6
 datagram is 1472 bytes, the maximum single UDP payload under a 1500-byte IPv4
-MTU. The host takes the frame count from the header, so a version implies its
-layout but not its block size.
+MTU (20-byte IPv4 header + 8-byte UDP header); there is no margin for IP options
+or encapsulation overhead on a reduced-MTU path. The host takes the frame count
+from the header, so a version implies its layout but not its block size. The
+host library and shipped tools require the datagram length to equal
+`header_len + payload_bytes` exactly: truncated and oversized/trailing-byte
+datagrams are rejected.
 
 ### Header (v5/v6: 32 bytes; v1-v4: 28 bytes)
 
@@ -204,6 +214,17 @@ Every board counts accepted triggers in a free-running 32-bit counter. A block's
 `offset = master_tick - slave_tick` once after arming and can map any slave row
 onto the master's axis with `tick + offset` (modulo 2^32, which wraps after about
 119 hours at 10 kHz).
+
+The host also watches `sync_tick` continuity as a separate acquisition-timeline
+check. A confident forward gap is an acquisition timeline discontinuity, not
+automatically UDP packet loss; the `lost` counter remains strictly the header
+sequence-gap count. Board timestamp/sequence/role evidence is used to
+distinguish explicit restarts from confident forward gaps and from unknown
+discontinuities, with 32-bit wraparound handled separately. A jump that cannot
+be classified confidently is reported as unknown rather than silently resetting
+counters. The board `sequence` advances only for successfully transmitted
+packets, so a local ring drop or TX skip can appear as a `sync_tick` gap without
+a sequence gap.
 
 ### Payload order
 

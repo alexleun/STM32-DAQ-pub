@@ -54,12 +54,17 @@ void App_Init(UART_HandleTypeDef *huart)
 
     (void)Acq_Init();
 
-    if (!Net_Init())
+    const bool net_ok = Net_Init();
+
+    UI_Init(huart);
+
+    /* UI_Init() clears the external-fault slot, so report a network-init
+       failure after it. Acquisition already started above and keeps running;
+       only the network fault state is shown. */
+    if (!net_ok)
     {
         UI_SetFault("NET init");
     }
-
-    UI_Init(huart);
 
     if (!SigGen_Init())
     {

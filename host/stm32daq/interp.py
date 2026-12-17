@@ -113,7 +113,9 @@ class Interpreter:
         line = (
             f"stream={'on' if self._streaming else 'off'} packets={stats.packets} "
             f"frames={stats.frames} pps={stats.pps:.1f} invalid={stats.invalid} "
-            f"lost={stats.lost} rate={stats.rate_hz} port={self.client.data_port} "
+            f"lost={stats.lost} gap={stats.sync_gaps} "
+            f"missing={stats.missing_frames} unknown={stats.timeline_unknown} "
+            f"rate={stats.rate_hz} port={self.client.data_port} "
             f"recording={recording}"
         )
         if self.session.recording:

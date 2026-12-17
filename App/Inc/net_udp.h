@@ -19,7 +19,11 @@ typedef struct
     bool     link_up;
     bool     streaming;
     uint32_t tx_packets;
-    uint32_t skipped;
+    uint32_t skipped;          /* legacy total: test + alloc + send fail */
+    uint32_t test_skip;        /* simulated TX backpressure */
+    uint32_t pbuf_alloc_fail;  /* pbuf allocation failure */
+    uint32_t udp_send_fail;    /* udp_sendto failure */
+    uint32_t link_unavailable; /* send attempt refused while streaming, link down */
     uint32_t start_rejects;
     uint8_t  dest_ip[4];
     uint8_t  board_ip[4];

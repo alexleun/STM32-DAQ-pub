@@ -13,6 +13,7 @@
 #include "sig_gen.h"
 
 #include "main.h"
+#include "num_parse.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -383,15 +384,13 @@ size_t SigGen_StatusShort(char *reply, size_t len)
 
 static bool sig_parse_uint(const char *text, uint32_t max, uint32_t *out)
 {
-    char *end = NULL;
-    const unsigned long value = strtoul(text, &end, 10);
+    uint32_t value = 0u;
 
-    if ((text == NULL) || (*text == '\0') || (end == text) || (end == NULL) ||
-        (*end != '\0') || (value > max))
+    if (!Num_ParseU32(text, &value) || (value > max))
     {
         return false;
     }
-    *out = (uint32_t)value;
+    *out = value;
     return true;
 }
 

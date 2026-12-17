@@ -180,7 +180,7 @@ CMake glob only covers `App/`, `Core/`, `Drivers/`).
 
 ```bat
 python -m pip install -e "host[gui]"     :: core + window
-python -m pytest host\tests              :: 144 tests, no hardware needed
+python -m pytest host\tests              :: 166 tests, no hardware needed
 daq info --board 192.168.1.51
 daq capture --board 192.168.1.51 --seconds 60
 daq ui
@@ -435,6 +435,18 @@ python tools\stream_lifecycle.py --board 192.168.1.51
   active-high wakeup alternative (pull-down, pressed = high).
 - The board uses `192.168.1.50`; do not run a second DHCP client for that
   address on the same LAN.
+- **V6-01 conditional data-alignment risk (v0.2.1 known limitation):** the DIO
+  slot index advances on every trigger independently of ADC DMA half
+  acceptance. The existing duplicate-half check does not catch a single ignored
+  `SWSTART` on one or both ADCs, so analog/DIO or ADC1/ADC3 frames can
+  silently misalign without an `ADC sync` fault. Normal 36 MHz bench captures
+  are clean; an acceptance guard and injected-missed-trigger tests are planned
+  for a future change. See `docs/V6_ALIGNMENT_INVESTIGATION.md`.
+- **Serial console RX pacing:** USART3 RX is single-byte interrupt with
+  blocking echo. Very fast unpaced scripted writes at 115200 can drop
+  characters/echo bytes; send at normal terminal pace or pace automated serial
+  commands (~2 ms/char). Tracked as AUD-11; UDP streaming/recording is
+  unaffected.
 - FreeRTOS is intentionally not used yet. LwIP is polled from `App_Loop()`.
 
 ## Natural next steps

@@ -43,6 +43,8 @@ def make_block(
     rate_hz: int = 10000,
     frames: int = 40,
     channels: int = 17,
+    sync_tick: int | None = None,
+    role: str = "standalone",
 ) -> SampleBlock:
     values = tuple(
         tuple((sequence * 100 + row * 7 + channel) % 4096 for channel in range(channels))
@@ -56,6 +58,8 @@ def make_block(
         frames=frames,
         values=values,
         payload=b"",
+        sync_tick=sync_tick,
+        role=role,
     )
 
 

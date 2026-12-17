@@ -89,6 +89,11 @@ def test_status_fields(sim: Simulator) -> None:
         assert fields["channels"] == "17"
         assert fields["rate"] == "10000"
         assert fields["link"] == "up"
+        assert fields["skip"] == "0"
+        assert fields["test_skip"] == "0"
+        assert fields["pbuf_alloc_fail"] == "0"
+        assert fields["udp_send_fail"] == "0"
+        assert fields["link_unavailable"] == "0"
     finally:
         client.close()
 

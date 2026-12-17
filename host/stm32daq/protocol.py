@@ -163,6 +163,8 @@ def decode_packet(data: bytes, *, validate_crc: bool = True) -> tuple[PacketHead
     end = header.header_len + header.payload_bytes
     if len(data) < end:
         raise ProtocolError("short payload")
+    if len(data) > end:
+        raise ProtocolError("trailing bytes")
     payload = bytes(data[header.header_len:end])
     if validate_crc and crc16_ccitt(payload) != header.crc16:
         raise ProtocolError("crc mismatch")
