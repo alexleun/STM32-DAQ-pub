@@ -46,8 +46,10 @@ jobs:
         run: |
           $env:QT_QPA_PLATFORM = "offscreen"
           $version = (python -c "import stm32daq; print(stm32daq.__version__)").Trim()
-          dist/STM32-DAQ-$version-win64/daq.exe --version
-          dist/STM32-DAQ-$version-win64/STM32-DAQ.exe --smoke 2
+          & "dist\STM32-DAQ-$version-win64\daq.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "daq --version failed" }
+          $gui = Start-Process -FilePath "dist\STM32-DAQ-$version-win64\STM32-DAQ.exe" -ArgumentList "--smoke", "2" -Wait -PassThru
+          if ($gui.ExitCode -ne 0) { throw "GUI smoke failed: $($gui.ExitCode)" }
 
       - name: Publish GitHub Release
         shell: pwsh
