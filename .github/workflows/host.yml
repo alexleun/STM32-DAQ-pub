@@ -37,8 +37,9 @@ jobs:
         shell: pwsh
         run: |
           $env:QT_QPA_PLATFORM = "offscreen"
-          dist/STM32-DAQ-0.1.0-win64/daq.exe --version
-          dist/STM32-DAQ-0.1.0-win64/STM32-DAQ.exe --smoke 2
+          $version = (python -c "import stm32daq; print(stm32daq.__version__)").Trim()
+          dist/STM32-DAQ-$version-win64/daq.exe --version
+          dist/STM32-DAQ-$version-win64/STM32-DAQ.exe --smoke 2
           exit 0
 
       - uses: actions/upload-artifact@v4

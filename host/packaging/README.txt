@@ -1,4 +1,4 @@
-STM32-DAQ host application 0.1.0
+STM32-DAQ host application @VERSION@
 ================================
 
 This folder contains:

@@ -11,6 +11,7 @@ Output:
 from __future__ import annotations
 
 import argparse
+import ast
 import shutil
 import subprocess
 import sys
@@ -20,8 +21,74 @@ from pathlib import Path
 PACKAGING = Path(__file__).resolve().parent
 HOST = PACKAGING.parent
 ROOT = HOST.parent
-VERSION = "0.1.0"
+
+
+def read_version() -> str:
+    source = (HOST / "stm32daq" / "__init__.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name) and target.id == "__version__":
+                value = node.value
+                if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                    return value.value
+    raise SystemExit("cannot find __version__ in host/stm32daq/__init__.py")
+
+
+VERSION = read_version()
 RELEASE_NAME = f"STM32-DAQ-{VERSION}-win64"
+
+
+def _version_tuple() -> tuple[int, int, int, int]:
+    core = VERSION.split("-", 1)[0]
+    parts = [int(piece) if piece.isdigit() else 0 for piece in core.split(".")]
+    while len(parts) < 4:
+        parts.append(0)
+    return parts[0], parts[1], parts[2], parts[3]
+
+
+def _version_info(description: str, internal_name: str, filename: str) -> str:
+    major, minor, patch, build = _version_tuple()
+    return f"""VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=({major}, {minor}, {patch}, {build}),
+    prodvers=({major}, {minor}, {patch}, {build}),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x4,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo([
+      StringTable('040904B0', [
+        StringStruct('CompanyName', 'STM32-DAQ'),
+        StringStruct('FileDescription', '{description}'),
+        StringStruct('FileVersion', '{VERSION}'),
+        StringStruct('InternalName', '{internal_name}'),
+        StringStruct('OriginalFilename', '{filename}'),
+        StringStruct('ProductName', 'STM32-DAQ'),
+        StringStruct('ProductVersion', '{VERSION}')
+      ])
+    ]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+  ]
+)
+"""
+
+
+def write_version_info() -> None:
+    (PACKAGING / "version_info.txt").write_text(
+        _version_info("STM32-DAQ host application", "STM32-DAQ", "STM32-DAQ.exe"),
+        encoding="utf-8",
+    )
+    (PACKAGING / "version_info_cli.txt").write_text(
+        _version_info("STM32-DAQ command line tools", "daq", "daq.exe"),
+        encoding="utf-8",
+    )
 
 
 def run(command: list[str], *, cwd: Path) -> None:
@@ -34,6 +101,7 @@ def build() -> Path:
     dist = ROOT / "build" / "host" / "dist"
     shutil.rmtree(work, ignore_errors=True)
     shutil.rmtree(dist, ignore_errors=True)
+    write_version_info()
 
     icon = PACKAGING / "stm32daq.ico"
     if not icon.exists():
@@ -74,7 +142,10 @@ def assemble(dist: Path) -> Path:
             shutil.copy2(item, target)
 
     shutil.copy2(dist / "daq.exe", release / "daq.exe")
-    shutil.copy2(PACKAGING / "README.txt", release / "README.txt")
+    readme = (PACKAGING / "README.txt").read_text(encoding="utf-8")
+    (release / "README.txt").write_text(
+        readme.replace("@VERSION@", VERSION), encoding="utf-8", newline="\r\n"
+    )
 
     manual = ROOT / "docs" / "HOST_APP.md"
     if manual.exists():

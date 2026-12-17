@@ -1,0 +1,124 @@
+# STM32-DAQ v0.1.0
+
+First public beta of the **STM32-DAQ**: a bare-metal, 17-channel Ethernet DAQ
+for the **NUCLEO-F746ZG** (STM32F746ZGT6), with a shared clock bus, 16-bit
+digital I/O, a PA4 test-signal generator and a Windows host application.
+
+## Download
+
+The release asset is a portable Windows x64 folder:
+
+**`STM32-DAQ-0.1.0-win64.zip`**
+
+Extract it and run `STM32-DAQ.exe` (window) or `daq.exe` (CLI). No Python
+installation is needed for the packaged host tools. The release also includes
+source archives; firmware sources build from the checkout after
+`fetch-deps.cmd` copies the ST HAL/CMSIS/LwIP libraries from your local
+STM32CubeF7 package.
+
+## Firmware highlights
+
+- **17-channel analog acquisition** at **10 kHz** (10 kSPS per channel,
+  170 kSPS aggregate): A0-A14, VREFINT and die temperature, 12-bit counts,
+  40-frame blocks.
+- **ADC1 + ADC3** triggered on the same 10 kHz timebase, DMA2 Stream 0/1
+  circular, paired and merged into a 32-block SPSC ring with explicit drop
+  accounting.
+- **Protocol v5 UDP stream**: 32-byte header, sequence, timestamp, sample rate,
+  `sync_tick`, CRC-16/CCITT payload protection, 1392-byte datagrams. The host
+  still accepts v4.
+- **Shared clock bus** on PA0 (CLK) / PF14 (SYNC) / GND: master/slave roles,
+  `SYNC ARM`, per-board trigger latch, `offset = master_tick - slave_tick`,
+  and reset-only `SYNC CLOCK` fault on loss. Bench residual sample skew is
+  about 3.8 µs.
+- **16-bit digital I/O** on GPIOE PE0-PE15 = DIO0-DIO15: per-line direction,
+  output latch, input pull selection, pin readback, safe boot (all inputs
+  pull-down), `DIO` commands on UDP and serial, independent of streaming.
+  3.3 V CMOS only.
+- **PA4 signal generator** (DAC1 + TIM6/DMA): sine, triangle, ramp, square,
+  saw and DC, 1 Hz-10 kHz, off after reset.
+- **Runtime trigger rate** selection: `RATE 10000|5000|2000|1000`.
+- **Discovery**: `HELLO` reports firmware, rate, clock role and one descriptor
+  per channel.
+- **Bare-metal LwIP (`NO_SYS=1`)** on LAN8742A; static IPv4/netmask; UID-derived
+  unique MAC address per board.
+- **LED status** and an interactive serial console (115200 8N1 via ST-LINK VCP)
+  with fault, ring-stall, TX-skip and link-down test hooks.
+- **CubeMX-owned hardware configuration** in `DAQBoard.ioc`; OpenSpec specs and
+  archived changes document the behavior.
+
+## Host application highlights
+
+- **PySide6 window**: scrolling trend, channel list, numeric values, console,
+  per-board View/Log selection, channel labels and display scaling, temperature
+  offset, and network diagnostics.
+- **Multi-board sessions**: one tab per board, Tabs / Grid / Overlay layouts,
+  per-board recording folders, shared-clock role selection, `Arm sync`,
+  offsets and clock-fault warnings.
+- **Recording**: `data.csv` + `meta.json` + `events.log`; per-board logged
+  channel subsets; `tick` column for v5 streams; clock metadata for aligning
+  captures.
+- **Signal generator** and **Digital I/O** dialogs for the active board;
+  the main-window status bar shows the active board's DIO state continuously.
+- **Demo mode** runs the built-in loopback simulator with no hardware.
+- **CLI** (`daq`): `info`, `check`, `monitor`, `capture`, `rate`, `sync`,
+  `sig`, `dio`, `ui`.
+- **Python core** (`stm32daq`) is standard-library-only; Qt is an optional
+  `[gui]` extra. Programming guide, runnable quickstart demos, 131 host tests
+  and a Windows CI workflow are included.
+
+## Quick start
+
+1. Extract `STM32-DAQ-0.1.0-win64.zip`.
+2. Connect the NUCLEO-F746ZG by USB (ST-LINK) and Ethernet; set the wired NIC
+   to `192.168.1.106/24` (no DHCP needed). The board defaults to
+   `192.168.1.50`.
+3. Run `STM32-DAQ.exe` (or `daq.exe`), connect to `192.168.1.50`, then Start.
+   Without a board, press **Demo**.
+
+Firmware build from source:
+
+```bat
+fetch-deps.cmd
+build.cmd
+flash.cmd
+monitor.cmd -Seconds 10
+python tools\udp_receiver.py --seconds 10
+```
+
+## Documentation
+
+- [Wiki](https://github.com/alexleun/STM32-DAQ-pub/wiki)
+- [README](https://github.com/alexleun/STM32-DAQ-pub/blob/main/README.md)
+- [Host Application manual](https://github.com/alexleun/STM32-DAQ-pub/blob/main/docs/HOST_APP.md)
+- [Programming Guide](https://github.com/alexleun/STM32-DAQ-pub/blob/main/docs/PROGRAMMING_GUIDE.md)
+- [UDP Protocol](https://github.com/alexleun/STM32-DAQ-pub/blob/main/docs/UDP_PROTOCOL.md)
+- [Pinout](https://github.com/alexleun/STM32-DAQ-pub/blob/main/docs/PINOUT.md)
+- [Contributing](https://github.com/alexleun/STM32-DAQ-pub/blob/main/CONTRIBUTING.md)
+
+## Known limitations / notes
+
+- This is a **beta** release; the host application is `v0.1.0` and behavior
+  may change before 1.0.
+- The portable host package targets Windows x64. The Python core and CLI also
+  run from source on other platforms.
+- The board streams to one host destination at a time (use `START <port>` for
+  multiple boards).
+- The public repository does not redistribute ST HAL/CMSIS/LwIP sources; run
+  `fetch-deps.cmd` before building firmware.
+- `STATUS` does not include the board receive-ring drop counter; use the
+  serial status line or `monitor.cmd` to inspect board-side drops.
+- Digital inputs are read on demand with `DIO READ`; they are not part of the
+  analog sample packet in protocol v5.
+- Clock roles persist across reset in RTC backup registers but reset to
+  standalone on a power cycle.
+- GPIO lines are **3.3 V CMOS only**; analog inputs are not 5 V tolerant.
+- The shared clock fault (`SYNC CLOCK`) is reset-only; reconnect the clock wire
+  and reset the board before re-arming.
+
+## License
+
+Original project code is released under the **MIT License**; see
+[LICENSE](https://github.com/alexleun/STM32-DAQ-pub/blob/main/LICENSE).
+Third-party notices and local ST library setup are described in
+[THIRD_PARTY_NOTICES.md](https://github.com/alexleun/STM32-DAQ-pub/blob/main/THIRD_PARTY_NOTICES.md).

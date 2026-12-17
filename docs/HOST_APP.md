@@ -34,7 +34,7 @@ python -m pytest host\tests
 python host\packaging\build.py
 ```
 
-Output is `dist\STM32-DAQ-0.1.0-win64\` plus a ZIP. The folder contains
+Output is `dist\STM32-DAQ-<version>-win64\` plus a ZIP. The folder contains
 `STM32-DAQ.exe` (window), `daq.exe` (CLI), `README.txt` and `docs\`; it needs no
 Python installation on the target machine.
 

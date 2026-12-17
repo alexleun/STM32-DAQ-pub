@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from stm32daq import cli, protocol as p
+from stm32daq import __version__, cli, protocol as p
 from stm32daq.sim import Simulator
 
 
@@ -27,7 +27,7 @@ def test_version(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc:
         cli.main(["--version"])
     assert exc.value.code == 0
-    assert "daq 0.1.0" in capsys.readouterr().out
+    assert f"daq {__version__}" in capsys.readouterr().out
 
 
 def test_info(sim: Simulator, capsys: pytest.CaptureFixture[str]) -> None:

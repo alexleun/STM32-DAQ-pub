@@ -16,3 +16,5 @@ __pycache__/
 captures/
 .agents/
 .vscode/
+host/packaging/version_info.txt
+host/packaging/version_info_cli.txt
