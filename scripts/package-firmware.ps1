@@ -42,7 +42,11 @@ foreach ($name in $artifacts) {
     }
 }
 
-$ReleaseName = "STM32-DAQ-firmware-$Version"
+$ReleaseName = if ($BoardIp -eq '192.168.1.50') {
+    "STM32-DAQ-firmware-$Version"
+} else {
+    "STM32-DAQ-firmware-$Version-$BoardIp"
+}
 $Dist = Join-Path $ProjectRoot 'dist'
 $ReleaseDir = Join-Path $Dist $ReleaseName
 $Archive = Join-Path $Dist "$ReleaseName.zip"
