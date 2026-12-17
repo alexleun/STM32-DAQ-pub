@@ -9,13 +9,13 @@ implementation.
 - **v0.1.0** released publicly (firmware + host app): 17-channel 10 kSPS analog
   acquisition, UDP protocol v5, shared clock bus, 16-bit GPIOE digital I/O,
   PA4 signal generator, Windows host app/CLI, OpenSpec specs, wiki.
-- **v0.2.0** in preparation: UDP protocol v6 with synchronous 16-bit DIO
+- **v0.2.0** released publicly: UDP protocol v6 with synchronous 16-bit DIO
   capture on every trigger, host `DIO` column/metadata and **Digital inputs**
-  dock (bench-verified on both boards; source changes pending commit/sync).
+  dock (firmware + host assets, wiki and release notes updated).
 
 ## Backlog (in suggested order)
 
-### 1. Synchronous digital capture (protocol v6) — **done (bench-verified, v0.2.0)**
+### 1. Synchronous digital capture (protocol v6) — **done (released in v0.2.0)**
 
 Capture the 16 GPIOE DIO input bits on every 10 kHz trigger and send them in
 the same block as the analog samples, so digital states share the sample/tick
