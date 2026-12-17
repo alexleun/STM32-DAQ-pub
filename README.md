@@ -327,6 +327,7 @@ openocd.cfg               OpenOCD board config
 
 ## Documentation
 
+- [Wiki](https://github.com/alexleun/STM32-DAQ-pub/wiki) - structured overview, guides and troubleshooting portal
 - [docs/PROGRAMMING_GUIDE.md](docs/PROGRAMMING_GUIDE.md) - programming guide: host API, raw UDP, shared clock, firmware extension
 - [examples/quickstart](examples/quickstart/README.md) - runnable demo project (simulator or board)
 - [docs/HOST_APP.md](docs/HOST_APP.md) - Windows application, CLI, capture format, on-site network checklist
