@@ -30,6 +30,7 @@ from .channels import ChannelPanel
 from .config import AppConfig, load as load_config, save as save_config
 from .console import ConsolePane
 from .dio import DioDialog
+from .digital import DigitalPanel
 from .netcheckdialog import NetworkDialog
 from .numeric import NumericPanel
 from .scaling import ChannelScalingDialog
@@ -165,6 +166,7 @@ class MainWindow(QMainWindow):
         self._empty_trend = self.trend
         self.channels = ChannelPanel()
         self.numeric = NumericPanel()
+        self.digital = DigitalPanel()
         self.console = ConsolePane()
         self.view_area = BoardViewArea()
         self.view_area.activated.connect(self._select_board)
@@ -204,13 +206,22 @@ class MainWindow(QMainWindow):
         numeric_dock.setMaximumWidth(280)
         self.addDockWidget(Qt.RightDockWidgetArea, numeric_dock)
 
+        digital_dock = QDockWidget("Digital inputs", self)
+        digital_dock.setObjectName("digital-dock")
+        digital_dock.setWidget(self.digital)
+        digital_dock.setMaximumWidth(280)
+        self.addDockWidget(Qt.RightDockWidgetArea, digital_dock)
+        self.splitDockWidget(numeric_dock, digital_dock, Qt.Vertical)
+
         self.channels_dock = channels_dock
         self.numeric_dock = numeric_dock
-        self.resizeDocks([channels_dock, numeric_dock], [300, 220], Qt.Horizontal)
+        self.digital_dock = digital_dock
+        self.resizeDocks([channels_dock, numeric_dock, digital_dock], [300, 220, 220], Qt.Horizontal)
+        self.digital.set_unavailable("Connect to a board to view digital inputs")
 
         # Closing a dock with [x] must be reversible.
         view_menu = self.menuBar().addMenu("&View")
-        for dock in (channels_dock, numeric_dock):
+        for dock in (channels_dock, numeric_dock, digital_dock):
             view_menu.addAction(dock.toggleViewAction())
         self.act_console = QAction("Console", self)
         self.act_console.setCheckable(True)
@@ -529,6 +540,7 @@ class MainWindow(QMainWindow):
             role_action.setChecked(True)
         self._update_clock_label()
         self._update_dio_label()
+        self._update_digital_panel()
         self._update_actions()
 
     def _connect_clicked(self) -> None:
@@ -569,6 +581,7 @@ class MainWindow(QMainWindow):
             self.trend = self._empty_trend
             self.channels.configure((), (), [])
             self.numeric.configure((), [])
+            self._update_digital_panel()
             self.setWindowTitle("STM32-DAQ")
             return
         for row in range(self.tabs.count()):
@@ -750,6 +763,27 @@ class MainWindow(QMainWindow):
         self._labels["dio"].setText(entry.dio_text)
         self._labels["dio"].setToolTip(entry.dio_tip)
 
+    def _update_digital_panel(self) -> None:
+        entry = (
+            self.boards.get(self.active_board)
+            if self.active_board is not None
+            else None
+        )
+        if entry is None:
+            self.digital.set_unavailable("Connect to a board to view digital inputs")
+            return
+        if getattr(entry.info, "proto", 0) < 6:
+            self.digital.set_unavailable(
+                "Synchronous digital capture unavailable (protocol < 6)"
+            )
+            return
+        self.digital.set_available()
+        block = entry.last_block
+        if block is not None and block.dio:
+            self.digital.set_word(block.dio[-1])
+        else:
+            self.digital.clear_word()
+
     def _mark_tab_fault(self, board: str, faulted: bool) -> None:
         for row in range(self.tabs.count()):
             if self.tabs.tabData(row) != board:
@@ -899,6 +933,7 @@ class MainWindow(QMainWindow):
                 self._labels["temp"].setText(f"temp={temp_text.replace(' ', '')}")
         if self.client is not None:
             self._apply_stats(self.client.snapshot())
+        self._update_digital_panel()
         self._update_rec_label()
 
     def _overlay_boards(self) -> list[tuple[str, TrendWidget, list[str]]]:

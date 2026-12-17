@@ -92,7 +92,7 @@ def test_capture_writes_ticks_and_clock_metadata(tmp_path: Path) -> None:
 
         with open(folder / "data.csv", encoding="utf-8", newline="") as handle:
             rows = list(csv.reader(handle))
-        assert rows[0] == ["time_s", "sequence", "frame", "tick", "A0"]
+        assert rows[0] == ["time_s", "sequence", "frame", "tick", "A0", "DIO"]
         ticks = [int(row[3]) for row in rows[1:41]]
         assert ticks == list(range(ticks[0], ticks[0] + 40))
 
@@ -101,6 +101,7 @@ def test_capture_writes_ticks_and_clock_metadata(tmp_path: Path) -> None:
         assert meta["clock"]["armed"] is True
         assert meta["clock"]["latched_tick"] == 40
         assert meta["clock"]["offset_ticks"] == 0
+        assert meta["dio"]["bits"] == 16
     finally:
         client.close()
         sim.stop()

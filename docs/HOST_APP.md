@@ -132,7 +132,7 @@ markers; the View and Tools menus control panels and the temperature offset.
 | Marker | enabled while recording; writes a free-text marker into `events.log` with its capture-relative time |
 | Pause | freezes the trend; acquisition and recording continue |
 | Channel name | double-click a name to set a display label (see below) |
-| View menu | shows or restores the channel list, value panel and console |
+| View menu | shows or restores the channel list, value panel, Digital inputs dock and console |
 | View → Layout | Tabs, Grid or Overlay; Grid columns and Overlay channel |
 | View → Show all channels | makes every channel of the active board visible again |
 | Channel View checkbox | shows or hides a channel in the trend and value panel for this board |
@@ -230,11 +230,20 @@ dialog. Board errors stay in the dialog and refresh the displayed state. The
 port is 3.3 V CMOS only and off (high impedance inputs) after reset; the
 header pin map is in [PINOUT.md](PINOUT.md#digital-io-port-dio0-dio15).
 
-The active board's DIO state is also shown in the main window status bar as
-`dio dir=.... out=.... in=.... pull=....` (updated every 2 s and immediately
-after a dialog change). The console accepts `dio`, `dio dir <mask>`,
-`dio out <mask>`, `dio set <mask>`, `dio clr <mask>`, `dio read`,
-`dio pull <down|up|none>` and `dio reset`; masks are 16-bit hexadecimal.
+The active board's DIO configuration is also shown in the main window status
+bar as `dio dir=.... out=.... in=.... pull=....` (updated every 2 s and
+immediately after a dialog change).
+
+**Digital inputs** is a separate dock showing the synchronous v6 stream's
+D0-D15 state and the 4-digit hex DIO word from the latest frame for the active
+board. It updates live while streaming, follows board tab changes, is
+restorable from **View**, and reports that synchronous capture is unavailable
+for legacy v4/v5 streams. Digital samples are captured on every 10 kHz trigger
+with the analog samples; see [UDP_PROTOCOL.md](UDP_PROTOCOL.md).
+
+The console accepts `dio`, `dio dir <mask>`, `dio out <mask>`,
+`dio set <mask>`, `dio clr <mask>`, `dio read`, `dio pull <down|up|none>` and
+`dio reset`; masks are 16-bit hexadecimal.
 
 ![Digital I/O](images/digital-io.png)
 
@@ -298,10 +307,10 @@ merely at the same rate. The window exposes this under **Clock**:
    named in the error line and no offset is claimed for it.
 
 The overlay uses each board's own capture-relative time until the offset is
-applied. With an arm the captures are sample-aligned: every v5 CSV row carries a
-`tick` column, and adding the board's `offset_ticks` from `meta.json` maps a slave
-row onto the master's sample axis. `meta.json` records a `clock` object with the
-role, master address, armed flag, latched tick and offset.
+applied. With an arm the captures are sample-aligned: every v5/v6 CSV row
+carries a `tick` column, and adding the board's `offset_ticks` from `meta.json`
+maps a slave row onto the master's sample axis. `meta.json` records a `clock`
+object with the role, master address, armed flag, latched tick and offset.
 
 A slave that loses the clock shows a red `clock=` chip, its tab gains a `!`, and
 the console reports `FAULT: SYNC CLOCK`. Only that board stops; the master and
@@ -325,18 +334,23 @@ python host\scripts\screenshot_dio.py docs\images\digital-io.png
 ## Recording
 
 `Record` asks for a run name, operator and note, then writes the session folder
-described above. The CSV contains only the channels whose **Log** box is ticked
-for that board, in the order reported by `HELLO`; the View selection does not
-affect the file. All channels are logged by default, and a recording is refused
-if none is selected. The status bar shows `REC <elapsed> ~<projected MB>` using
-the logged channel count. Recording needs at least 100 MB free, checked before
-the session is created. `meta.json` lists every channel with a `logged` flag and
-records the CSV column set.
+described above. The CSV contains only the analog channels whose **Log** box is
+ticked for that board, in the order reported by `HELLO`; the View selection
+does not affect the file. All analog channels are logged by default, and a
+recording is refused if none is selected. For protocol v6 streams, a `DIO`
+column is appended after the selected analog columns with the frame's 16-bit
+DIO word as four lowercase hex digits; `meta.json` adds a `dio` descriptor
+(`bits=16`, pins `PE0-PE15`, column `DIO`, encoding `hex4`). Legacy v4/v5
+captures have no `DIO` column or `dio` metadata. The status bar shows
+`REC <elapsed> ~<projected MB>` using the logged channel count. Recording needs
+at least 100 MB free, checked before the session is created. `meta.json` lists
+every channel with a `logged` flag and records the CSV column set.
 
 ### CSV limits
 
-With all 17 channels logged at 10 kSPS the CSV grows by about 1.1 MB/s, or
-600,000 rows per minute; deselected channels reduce the row width:
+With all 17 analog channels logged at 10 kSPS the CSV grows by about 1.1 MB/s,
+or 600,000 rows per minute; the v6 `DIO` column adds only five characters per
+row, and deselected channels reduce the row width:
 
 | Tool | Practical limit | Consequence |
 |---|---|---|
@@ -379,7 +393,7 @@ answered but no data (firewall), and no host adapter on the board's subnet
 | `rate` | sample rate reported in the packet header |
 | `clock` | clock role and trigger tick; turns red on `SYNC CLOCK` |
 | `offset` | this board's tick offset to the master after an arm |
-| `dio` | active board's DIO direction, output latch, pin sample and pull mode |
+| `dio` | active board's DIO direction, output latch, live pin sample and pull mode (configuration plane; the **Digital inputs** dock shows synchronous v6 samples) |
 | `phy` | link state reported by the board (`up`/`down`) |
 | `vref` | VREFINT raw count, used for the VDDA and temperature estimate |
 | `temp` | internal die temperature in °C (see the offset above) |

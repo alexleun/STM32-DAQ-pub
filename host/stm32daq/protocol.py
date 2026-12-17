@@ -1,9 +1,11 @@
 """Wire format for the STM32-DAQ UDP protocol.
 
 One data packet is a little-endian header followed by frame-major, unsigned
-16-bit samples. Versions 1-4 use a 28-byte header; version 5 appends a 32-bit
-``sync_tick``. The decoder reads ``version``/``header_len`` and keeps accepting
-the legacy layouts.
+16-bit samples. Versions 1-4 use a 28-byte header; versions 5 and 6 use a
+32-byte header that appends ``sync_tick``. Version 6 also appends a trailer of
+40 little-endian ``uint16`` DIO words (one per frame, bit N = DIOn/PE n) after
+the analog payload. The decoder reads ``version``/``header_len`` and keeps
+accepting the legacy layouts.
 
 Control replies (``HELLO``) are line-oriented ASCII.
 """
@@ -18,7 +20,8 @@ HEADER_FMT_V5 = "<4sBBHIIIHHHHI"
 HEADER_LEN_V4 = struct.calcsize(HEADER_FMT_V4)
 HEADER_LEN_V5 = struct.calcsize(HEADER_FMT_V5)
 HEADER_LEN = HEADER_LEN_V5
-PROTOCOL_VERSION = 5
+PROTOCOL_VERSION = 6
+DIO_BITS = 16
 CONTROL_PORT = 5000
 DATA_PORT = 5001
 FRAMES_V4 = 40
@@ -153,7 +156,9 @@ def decode_packet(data: bytes, *, validate_crc: bool = True) -> tuple[PacketHead
         raise ProtocolError("bad header length")
     if header.frames == 0 or header.channels == 0:
         raise ProtocolError("empty packet")
-    if header.payload_bytes != header.frames * header.channels * 2:
+    expected_analog = header.frames * header.channels * 2
+    expected_payload = expected_analog + (header.frames * 2 if header.version >= 6 else 0)
+    if header.payload_bytes != expected_payload:
         raise ProtocolError("payload size mismatch")
     end = header.header_len + header.payload_bytes
     if len(data) < end:
@@ -171,6 +176,14 @@ def unpack_frames(payload: bytes, channels: int, frames: int) -> tuple[tuple[int
     )
 
 
+def unpack_dio_frames(payload: bytes, channels: int, frames: int) -> tuple[int, ...]:
+    """Unpack the version 6 DIO trailer (one 16-bit word per frame)."""
+    offset = frames * channels * 2
+    if len(payload) < offset + frames * 2:
+        raise ProtocolError("short DIO trailer")
+    return tuple(struct.unpack_from(f"<{frames}H", payload, offset))
+
+
 def build_packet(
     *,
     sequence: int,
@@ -180,6 +193,7 @@ def build_packet(
     version: int = PROTOCOL_VERSION,
     flags: int | None = None,
     sync_tick: int | None = None,
+    dio: tuple[int, ...] | list[int] | None = None,
 ) -> bytes:
     """Build one data packet from frame tuples (used by the simulator and tests)."""
     if not values:
@@ -187,6 +201,16 @@ def build_packet(
     channels = len(values[0])
     frames = len(values)
     payload = b"".join(struct.pack(f"<{channels}H", *frame) for frame in values)
+    if version >= 6:
+        if dio is None:
+            words = [0] * frames
+        else:
+            words = [int(word) & 0xFFFF for word in dio]
+            if len(words) != frames:
+                raise ProtocolError("DIO trailer must have one word per frame")
+        payload += struct.pack(f"<{frames}H", *words)
+    elif dio is not None:
+        raise ProtocolError("DIO trailer requires protocol v6")
     if sync_tick is None and version >= 5:
         sync_tick = sequence * frames + frames - 1
     header = build_header(
@@ -225,6 +249,7 @@ class DeviceInfo:
     uptime_s: int
     descriptors: tuple[ChannelDesc, ...]
     clock_role: str = "standalone"
+    dio_bits: int = 0
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -271,6 +296,7 @@ def parse_hello(text: str) -> DeviceInfo:
             uptime_s=int(fields.get("up", "0").rstrip("s") or 0),
             descriptors=tuple(descriptors),
             clock_role=fields.get("clock", "standalone"),
+            dio_bits=int(fields.get("dio", "0")),
         )
     except ValueError as exc:
         raise ProtocolError(f"malformed HELLO field: {exc}") from exc
@@ -292,5 +318,6 @@ LAYOUTS: dict[int, tuple[str, ...]] = {
     ),
 }
 LAYOUTS[5] = LAYOUTS[4]
+LAYOUTS[6] = LAYOUTS[4]
 
 RATE_PRESETS = (10000, 5000, 2000, 1000)

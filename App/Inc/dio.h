@@ -26,6 +26,9 @@ typedef enum
 /** Put the port in the safe state (all inputs, pull-down, latch zero). */
 void Dio_Init(void);
 
+/** Sample all 16 physical pin levels (direct IDR read; ISR-safe). */
+uint16_t Dio_ReadPins(void);
+
 /**
  * Execute a `dio` subcommand ("", "status", "dir <mask>", "out <mask>",
  * "set <mask>", "clr <mask>", "read", "pull <mode>", "reset") and build the

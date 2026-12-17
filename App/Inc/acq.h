@@ -41,6 +41,8 @@
 #define ACQ_CHANNELS        (ACQ_ADC1_CHANNELS + ACQ_ADC3_CHANNELS)
 #define ACQ_BLOCK_FRAMES    40u
 #define ACQ_BLOCK_SAMPLES   (ACQ_BLOCK_FRAMES * ACQ_CHANNELS)
+#define ACQ_DIO_BITS        16u
+#define ACQ_DIO_WORDS       ACQ_BLOCK_FRAMES
 #define ACQ_RING_BLOCKS     32u
 #define ACQ_TRIGGER_HZ      10000u
 
@@ -69,6 +71,7 @@ bool Acq_SetRate(uint32_t hz);
 typedef struct
 {
     uint16_t samples[ACQ_BLOCK_SAMPLES]; /* frame-major: A0..A14,VREF,TEMP */
+    uint16_t dio[ACQ_DIO_WORDS];         /* one DIO0-DIO15 sample per frame */
     uint32_t timestamp_ms;               /* HAL_GetTick() at publication */
     uint32_t sequence;                   /* accepted block sequence */
     uint32_t sync_tick;                  /* trigger count of the last frame */

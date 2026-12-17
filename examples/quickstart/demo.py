@@ -123,6 +123,8 @@ def main() -> int:
                 )
             else:
                 print("tick       : not available (protocol before v5)")
+            if last.dio is not None:
+                print(f"dio        : first block 0x{first.dio[0]:04x}, last block 0x{last.dio[-1]:04x}")
 
         counts = summary.get("counts", {})
         print(

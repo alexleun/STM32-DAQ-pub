@@ -13,8 +13,8 @@ void AcqRing_Init(AcqRing *ring)
     memset(ring, 0, sizeof(*ring));
 }
 
-bool AcqRing_Push(AcqRing *ring, const uint16_t *samples, uint32_t sync_tick,
-                  uint32_t timestamp_ms)
+bool AcqRing_Push(AcqRing *ring, const uint16_t *samples, const uint16_t *dio,
+                  uint32_t sync_tick, uint32_t timestamp_ms)
 {
     const uint32_t head = ring->head;
     const uint32_t next = (head + 1u) % ACQ_RING_BLOCKS;
@@ -27,6 +27,7 @@ bool AcqRing_Push(AcqRing *ring, const uint16_t *samples, uint32_t sync_tick,
 
     AcqBlock *block = &ring->blocks[head];
     memcpy(block->samples, samples, sizeof(block->samples));
+    memcpy(block->dio, dio, sizeof(block->dio));
     block->timestamp_ms = timestamp_ms;
     block->sequence = ring->produced;
     block->sync_tick = sync_tick;

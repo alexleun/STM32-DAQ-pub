@@ -31,10 +31,10 @@ Current pipeline:
 | HSE / SYSCLK | 8 MHz bypass / 72 MHz |
 | ADC inputs | A0=PA3 (IN3), A1=PC0 (IN10), A2=PC3 (IN13), A3=PF3 (ADC3_IN9), A4=PF5 (ADC3_IN15), A5=PF10 (ADC3_IN8), A6=PA5 (IN5), A7=PA6 (IN6), A8=PB1 (IN9), A9=PC2 (ADC3_IN12), A10=PF4 (ADC3_IN14), A11=PF6 (ADC3_IN4), A12=PF7 (ADC3_IN5), A13=PF8 (ADC3_IN6), A14=PF9 (ADC3_IN7) |
 | Bench signal | PA4 = DAC1_OUT1 signal generator (table + TIM6 + DMA1 Stream 5), off by default; `sig on` or `debug sig on` |
-| Digital I/O | GPIOE PE0-PE15 = DIO0-DIO15, 16-bit port; inputs pull-down after reset; 3.3 V CMOS only; `DIO` UDP/serial commands |
+| Digital I/O | GPIOE PE0-PE15 = DIO0-DIO15, 16-bit port; inputs pull-down after reset; 3.3 V CMOS only; `DIO` UDP/serial commands; synchronously sampled on every trigger in protocol v6 |
 | Internal ADC | VREFINT (IN17), temperature (IN18) |
 | Acquisition rate | 10 kHz trigger, 10 kSPS per channel, 170 kSPS aggregate (17 ch) |
-| Block / packet | 40 frames × 17 ch × u16 = 1360 B payload, 28 B header (protocol v4) |
+| Block / packet | 40 frames × 17 analog u16 + 40-word DIO trailer = 1440 B payload, 32 B header (protocol v6; 1472 B datagram) |
 | LEDs | LD1 PB0, LD2 PB7, LD3 PB14, active high |
 | User button | B1 on PC13, active-high (SB173 ON, SB180 OFF); PA0 wakeup alternative also active-high |
 | Ethernet | RMII, LAN8742A PHY address 0 |
@@ -180,7 +180,7 @@ CMake glob only covers `App/`, `Core/`, `Drivers/`).
 
 ```bat
 python -m pip install -e "host[gui]"     :: core + window
-python -m pytest host\tests              :: 68 tests, no hardware needed
+python -m pytest host\tests              :: 144 tests, no hardware needed
 daq info --board 192.168.1.51
 daq capture --board 192.168.1.51 --seconds 60
 daq ui
@@ -274,6 +274,22 @@ Rules that keep it coherent:
   pull-down, and use 3.3 V CMOS only (no 5 V). Do not add a second GPIO init in
   `acq.c` or another module. `DIO` commands are shared by UDP and the serial
   console through `Dio_Execute()` and must not disturb streaming.
+- **Synchronous DIO sampling is part of the trigger path.** `Acq_TriggerFromISR()`
+  calls the ISR-safe `Dio_ReadPins()` (direct `GPIOE->IDR` read) and stores one
+  16-bit word per trigger into `s_dio_buffer[2][40]` using `s_dio_index` and
+  `s_dio_slot`; the two slots mirror the ADC1/ADC3 DMA halves. `Acq_Start()`
+  seeds frame 0 for the initial conversion started by `HAL_ADC_Start_DMA()` and
+  starts the trigger counter at index 1, so each DMA half completes with all 40
+  DIO words sampled. The merge copies the matching slot into `AcqBlock.dio` and
+  `AcqRing_Push()` copies samples + DIO. Do not sample DIO in the DMA callback
+  or main loop (it would lose transitions/break frame alignment), and do not add
+  work to the trigger ISR that could delay TIM2/DMA callbacks.
+- **Protocol v6 appends the DIO trailer after the analog payload**: 40 LE
+  uint16 words (one per frame, bit N = DIO<N>/PE<N>) after the 1360-byte analog
+  payload, `payload_bytes=1440`, CRC over all 1440 bytes, 32-byte header,
+  1472-byte datagram (the max UDP payload under a 1500-byte MTU). Keep the
+  static size assert and the host/tools accepting v1-v6; v1-v5 have no trailer.
+  `HELLO` reports `proto=6` and `dio=16` with the 17 analog descriptors unchanged.
 - **Arduino digital D11 is PA7 = `RMII_CRS_DV`.** A jumper on it (for example to
   3V3) holds the PHY's CRS_DV line, so the link still reports up but no frames
   pass. Use the Morpho pins labelled PA5/PA6/PB1 for the A6-A8 inputs.

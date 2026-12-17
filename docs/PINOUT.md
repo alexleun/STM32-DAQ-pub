@@ -97,7 +97,9 @@ positions at a time. Ground is available on CN8 pins 11/13 and CN10 pins 5/17/
 22/27; +3.3 V is CN8 pin 7. The internal pulls are weak (about 40 kOhm) and are
 not a substitute for external termination on long or noisy leads. The serial
 console and UDP control plane share the `DIO` commands; see
-[UDP_PROTOCOL.md](UDP_PROTOCOL.md).
+[UDP_PROTOCOL.md](UDP_PROTOCOL.md). In protocol v6 the 16 pin levels are also
+sampled synchronously on every 10 kHz acquisition trigger and sent in the DIO
+trailer of each block.
 
 ## On-board functions
 

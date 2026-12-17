@@ -41,7 +41,7 @@ binary stream rather than through a proprietary API.
                       |
               32-block SPSC ring (128 ms)
                       |
-             UDP datagram, 28 B + 1360 B
+             UDP datagram, 32 B + 1440 B (v6)
                       |
                100BASE-TX / IPv4
 ```
@@ -155,7 +155,7 @@ ASCII, case-insensitive, terminated by `\r\n`, `\n` or nothing.
 | `START` | `OK START <ip>:5001`, or `ERR LINK DOWN` |
 | `STOP` | `OK STOP` |
 | `STATUS` | `STATUS link=… stream=… tx=… skip=… channels=17 rate=10000` |
-| `HELLO` / `INFO` | identity line, one `CH <i> <name> <unit> <uV/count>` line per channel, `CHEND` |
+| `HELLO` / `INFO` | identity line (`proto=6 ... dio=16`), one `CH <i> <name> <unit> <uV/count>` line per analog channel, `CHEND` |
 | `RATE <hz>` | `OK RATE <hz>`, or `ERR RATE BUSY` while streaming |
 | other | `ERR UNKNOWN` |
 
@@ -168,34 +168,39 @@ No authentication, no acknowledgement or retry, no per-channel configuration.
 
 ### 4.3 Data plane (UDP 5001)
 
-One datagram per block. Version 4 is current; 1-3 remain decodable.
+One datagram per block. Version 6 is current; 1-5 remain decodable.
 
-| Version | Channels | Frames | Payload | Datagram |
+| Version | Analog channels | Frames | Payload | Datagram |
 |---|---:|---:|---:|---:|
+| 6 | 17 + 16 DIO bits/frame | 40 | 1440 B (1360 analog + 80 DIO) | 1472 B |
+| 5 | 17 | 40 | 1360 B | 1392 B |
 | 4 | 17 | 40 | 1360 B | 1388 B |
 | 3 | 11 | 64 | 1408 B | 1436 B |
 | 2 | 8 | 64 | 1024 B | 1052 B |
 | 1 | 5 | 64 | 640 B | 668 B |
 
-Header (28 bytes, all versions):
+Header (28 bytes for v1-v4; 32 bytes for v5/v6 with `sync_tick` at offset 28):
 
 | Offset | Size | Field |
 |---:|---:|---|
 | 0 | 4 | magic `DAQ1` |
-| 4 | 1 | version |
-| 5 | 1 | header length (28) |
-| 6 | 2 | flags (bit 0 = streaming) |
+| 4 | 1 | version (6 current; 1-5 legacy) |
+| 5 | 1 | header length (32 for v5/v6; 28 for v1-v4) |
+| 6 | 2 | flags (bit 0 = streaming, bit 1 = tick valid, bits 2-3 = clock role) |
 | 8 | 4 | sequence |
 | 12 | 4 | board timestamp, ms |
 | 16 | 4 | sample rate, Hz |
-| 20 | 2 | channels |
+| 20 | 2 | channels (analog) |
 | 22 | 2 | frames |
 | 24 | 2 | payload bytes |
 | 26 | 2 | CRC-16/CCITT-FALSE over the payload |
+| 28 | 4 | `sync_tick` (v5/v6) |
 
 Payload is frame-major, little-endian u16 per sample, 12-bit right-aligned:
-`A0..A14, VREFINT, temperature`. The host reads version, channels and frames
-from the header; the frame count is not implied by the version.
+`A0..A14, VREFINT, temperature`; v6 appends 40 little-endian DIO words, one
+per frame, bit N = DIO<N>/PE<N>, and CRC covers all 1440 payload bytes. The
+host reads version, channels and frames from the header; the frame count is not
+implied by the version.
 
 Loss model: UDP, no retransmission. The sequence number lets the host count
 gaps, and skipped transmissions do not consume a sequence number (a TX skip is

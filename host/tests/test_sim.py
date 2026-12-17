@@ -54,11 +54,12 @@ def test_hello_lists_seventeen_channels(sim: Simulator) -> None:
         control.bind(("127.0.0.1", 0))
         info = p.parse_hello(command(control, sim, "HELLO"))
 
-    assert info.proto == 5
+    assert info.proto == 6
     assert info.channels == 17
     assert info.frames == 40
     assert info.rate_hz == 10000
     assert info.names == p.LAYOUTS[4]
+    assert info.dio_bits == 16
 
 
 def test_stream_start_stop(sim: Simulator, data_socket: socket.socket) -> None:

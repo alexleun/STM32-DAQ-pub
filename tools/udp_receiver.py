@@ -14,6 +14,8 @@ Protocol versions:
   1 = 5 channels  (A0, A1, A2, VREF, TEMP)
   2 = 8 channels  (A0..A5, VREF, TEMP)
   3 = 11 channels (A0..A8, VREF, TEMP)
+  4/5 = 17 channels (A0..A14, VREF, TEMP), 5 adds sync_tick
+  6 = 17 analog channels + 40-word DIO trailer (1472-byte datagram)
 The channel count and labels come from the packet header; the layout must
 match the version.
 """
@@ -40,6 +42,7 @@ LAYOUTS = {
         "A11", "A12", "A13", "A14", "VREF", "TEMP"],
 }
 LAYOUTS[5] = LAYOUTS[4]
+LAYOUTS[6] = LAYOUTS[4]
 
 
 def crc16_ccitt(data: bytes) -> int:
@@ -141,6 +144,7 @@ def main() -> int:
     last_ts = None
     prev_ts = None
     last_tick = None
+    last_dio = None
     max_gap_ms = 0
     layout = None
     frame_struct = None
@@ -199,7 +203,10 @@ def main() -> int:
                 frame_struct = struct.Struct(f"<{channels}H")
                 vref_index = layout.index("VREF")
                 if writer:
-                    writer.writerow(["timestamp_ms", "sequence", "frame", *layout])
+                    header = ["timestamp_ms", "sequence", "frame", *layout]
+                    if version >= 6:
+                        header.append("DIO")
+                    writer.writerow(header)
             elif version != version_seen or channels != len(layout):
                 invalid += 1
                 continue
@@ -209,9 +216,18 @@ def main() -> int:
                 continue
 
             payload = data[header_len:header_len + payload_bytes]
-            if payload_bytes != nframes * channels * 2 or crc16_ccitt(payload) != crc:
+            analog_bytes = nframes * channels * 2
+            expected_payload = analog_bytes + (nframes * 2 if version >= 6 else 0)
+            if payload_bytes != expected_payload or crc16_ccitt(payload) != crc:
                 invalid += 1
                 continue
+            dio = (
+                struct.unpack_from(f"<{nframes}H", payload, analog_bytes)
+                if version >= 6
+                else None
+            )
+            if dio is not None:
+                last_dio = dio[-1]
 
             if first_seq is None:
                 first_seq = seq
@@ -241,7 +257,10 @@ def main() -> int:
                 vref_sum += vref
                 vref_count += 1
                 if writer:
-                    writer.writerow([ts, seq, idx, *values])
+                    row = [ts, seq, idx, *values]
+                    if dio is not None:
+                        row.append(f"{dio[idx]:04x}")
+                    writer.writerow(row)
     finally:
         try:
             sock.sendto(b"STOP\n", board)
@@ -275,6 +294,8 @@ def main() -> int:
     print(f"max ts gap   : {max_gap_ms} ms")
     if last_tick is not None:
         print(f"last tick    : {last_tick}")
+    if last_dio is not None:
+        print(f"last DIO     : {last_dio:04x}")
     print(f"packet rate  : {pps:.1f} pps")
     print(f"frame rate   : {kframes:.2f} kFrames/s")
     print(f"sample rate  : {ksps_aggregate:.1f} kSPS aggregate ({ksps_per_ch:.2f} kSPS/ch)")

@@ -35,14 +35,20 @@ import sys
 import time
 
 MAGIC = b"DAQ1"
-HEADER_FMT = "<4sBBHIIIHHHH"
-HEADER_LEN = struct.calcsize(HEADER_FMT)
+HEADER_FMT_V4 = "<4sBBHIIIHHHH"
+HEADER_FMT_V5 = "<4sBBHIIIHHHHI"
+HEADER_LEN_V4 = struct.calcsize(HEADER_FMT_V4)
+HEADER_LEN_V5 = struct.calcsize(HEADER_FMT_V5)
 
 LAYOUTS = {
     1: ["A0", "A1", "A2", "VREF", "TEMP"],
     2: ["A0", "A1", "A2", "A3", "A4", "A5", "VREF", "TEMP"],
     3: ["A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "VREF", "TEMP"],
     4: ["A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10",
+        "A11", "A12", "A13", "A14", "VREF", "TEMP"],
+    5: ["A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10",
+        "A11", "A12", "A13", "A14", "VREF", "TEMP"],
+    6: ["A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10",
         "A11", "A12", "A13", "A14", "VREF", "TEMP"],
 }
 
@@ -96,7 +102,12 @@ def capture(board: tuple[str, int], data_port: int, seconds: float,
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(("", data_port))
     sock.settimeout(1.0)
-    sock.sendto(b"START\n", board)
+    sock.sendto(
+        b"START\n"
+        if data_port == 5001
+        else f"START {data_port}\n".encode("ascii"),
+        board,
+    )
 
     times: list[float] = []
     ref: list[int] = []
@@ -112,18 +123,26 @@ def capture(board: tuple[str, int], data_port: int, seconds: float,
                 data, _ = sock.recvfrom(2048)
             except socket.timeout:
                 continue
-            if len(data) < HEADER_LEN or not data.startswith(MAGIC):
+            if len(data) < 8 or not data.startswith(MAGIC):
                 continue
-            (_magic, version, header_len, _flags, _seq, ts, rate,
-             channels, nframes, payload_bytes, crc) = struct.unpack(
-                HEADER_FMT, data[:HEADER_LEN])
+            version = data[4]
+            header_len = data[5]
             pkt_layout = LAYOUTS.get(version)
-            if pkt_layout is None or channels != len(pkt_layout):
+            expected_header = HEADER_LEN_V5 if version >= 5 else HEADER_LEN_V4
+            if pkt_layout is None or header_len != expected_header or len(data) < header_len:
+                continue
+            fmt = HEADER_FMT_V5 if header_len >= HEADER_LEN_V5 else HEADER_FMT_V4
+            fields = struct.unpack(fmt, data[:header_len])
+            (_magic, version, header_len, _flags, _seq, ts, rate,
+             channels, nframes, payload_bytes, crc) = fields[:11]
+            if channels != len(pkt_layout):
                 continue
             if len(data) < header_len + payload_bytes:
                 continue
             payload = data[header_len:header_len + payload_bytes]
-            if payload_bytes != nframes * channels * 2 or crc16_ccitt(payload) != crc:
+            analog_bytes = nframes * channels * 2
+            expected_payload = analog_bytes + (nframes * 2 if version >= 6 else 0)
+            if payload_bytes != expected_payload or crc16_ccitt(payload) != crc:
                 continue
             if layout is None:
                 layout = pkt_layout

@@ -54,6 +54,8 @@ print(info.names)                  # ('A0', 'A1', ..., 'VREF', 'TEMP')
 def on_block(block):
     # block.values is frames x channels of raw u16 counts
     print(block.sequence, block.sync_tick, block.role, block.values[-1][:3])
+    if block.dio is not None:
+        print(f"DIO word: 0x{block.dio[-1]:04x}")
 
 client.subscribe(on_block)
 client.start()                     # START 5001: the board streams to us
@@ -72,6 +74,7 @@ Facts about a block (`SampleBlock`):
 | `values` | tuple of frames; each frame is a tuple of unsigned 12-bit counts in `info.names` order |
 | `sync_tick` | `None` for protocol v4, otherwise the trigger count of the block's **last** frame |
 | `role` | `standalone`, `master` or `slave` from the header flags |
+| `dio` | protocol v6: tuple of 40 16-bit DIO words (one per frame, bit N = DIO<N>/PE<N>); `None` for v1-v5 |
 
 Use `client.snapshot()` for health counters (`packets`, `frames`, `invalid`,
 `lost`, `pps`, `rate_hz`, `connected`, `fault`) and `client.status()` for the
@@ -113,12 +116,15 @@ session.mark("valve closed")           # written to events.log
 summary = session.stop()               # {"counts": {...}, "duration_s": ...}
 ```
 
-The CSV columns are `time_s, sequence, frame, tick,` then the logged channels
-in `HELLO` order (`tick` is present for protocol v5). `time_s` is seconds since
-capture start; samples stay raw counts. `meta.json` is the data dictionary:
-channel descriptors, the logged flags, the wall-clock anchor and a `clock`
-object (role, master address, armed flag, latched tick, offset in ticks).
-Never separate a CSV from its `meta.json`.
+The CSV columns are `time_s, sequence, frame, tick,` then the logged analog
+channels in `HELLO` order (`tick` is present for protocol v5/v6). For protocol
+v6 a `DIO` column is appended with four lowercase hex digits per frame;
+`meta.json` also carries a `dio` descriptor (`bits=16`, pins `PE0-PE15`,
+column `DIO`, encoding `hex4`). `time_s` is seconds since capture start;
+samples stay raw counts. `meta.json` is the data dictionary: channel
+descriptors, the logged flags, the wall-clock anchor and a `clock` object
+(role, master address, armed flag, latched tick, offset in ticks). Never
+separate a CSV from its `meta.json`.
 
 `session.recording`, `session.folder` and `session.elapsed_s` let a UI show
 progress. A capture is refused while another session is recording on that
@@ -248,11 +254,13 @@ is a complete, dependency-free implementation. Outline:
    `CHEND`.
 2. Bind a local UDP socket and send `START <port>\n`; the board streams to
    that port. `STOP\n` ends the stream.
-3. Each datagram is a little-endian header plus 40 frames of 17 `u16` samples.
-   Version 4 headers are 28 bytes; **version 5 is 32 bytes** with `sync_tick`
-   after the CRC (`<4sBBHIIIHHHHI`). Check the magic `DAQ1`, `header_len`,
-   `payload_bytes == frames * channels * 2`, and the CRC-16/CCITT-FALSE of the
-   payload.
+3. Each datagram is a little-endian header plus 40 frames of 17 `u16` analog
+   samples. Version 4 headers are 28 bytes; versions 5 and 6 are 32 bytes with
+   `sync_tick` after the CRC (`<4sBBHIIIHHHHI`). Version 6 appends 40
+   little-endian `u16` DIO words (one per frame, bit N = DIO<N>/PE<N>) after
+   the 1360-byte analog payload: `payload_bytes=1440`, total datagram
+   **1472 bytes**. Check the magic `DAQ1`, `header_len`, the version-specific
+   payload size, and CRC-16/CCITT-FALSE over the full payload.
 4. `flags` bit 0 = stream active, bit 1 = `sync_tick` valid, bits 2-3 = clock
    role (0 standalone, 1 master, 2 slave).
 
@@ -274,7 +282,7 @@ Application code lives in `App/`; hardware configuration lives in
 | `App/Src/acq.c` | trigger source, ADC DMA callbacks, block merge, ring publication |
 | `App/Src/acq_ring.c` | lock-free SPSC ring between the DMA ISR and the main loop |
 | `App/Src/clock_sync.c` | shared clock roles, tick counter, SYNC pulse, EXTI handlers |
-| `App/Src/net_udp.c` | UDP control commands (`udp_recv_cb`) and the v5 data packet |
+| `App/Src/net_udp.c` | UDP control commands (`udp_recv_cb`) and the v6 data packet |
 | `App/Src/sig_gen.c` | PA4 DAC table + TIM6/DMA waveform generator and `SIG` commands |
 | `App/Src/dio.c` | GPIOE 16-bit digital I/O, safe state and `DIO` command parser |
 | `App/Src/ui.c` | LEDs, serial banner/dashboard, console commands, button |

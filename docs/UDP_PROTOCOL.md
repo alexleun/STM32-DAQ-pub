@@ -129,7 +129,7 @@ ERR DIO
 One datagram, line oriented, terminated by `CHEND`:
 
 ```text
-HELLO stm32-daq fw=1.0.0 proto=5 ch=17 frames=40 rate=10000 board=192.168.1.51 clock=standalone up=123s
+HELLO stm32-daq fw=1.0.0 proto=6 ch=17 frames=40 rate=10000 dio=16 board=192.168.1.51 clock=standalone up=123s
 CH 0 A0 V 811
 CH 1 A1 V 811
 ...
@@ -144,49 +144,56 @@ match the payload: a host can build its channel table from this reply instead of
 hard-coding a layout per protocol version. `811` is `VDDA/4095` at 3.32 V; for
 absolute volts the host still applies the ratiometric correction from VREFINT
 (`raw * 1.21 V * 4095 / vref_raw / 4095`). `TEMP` is reported as `raw` with scale
-`0`. Older firmware ignores `HELLO`, so the shipped tools fall back to a built-in
-layout table (and accept the same reply shape from future firmware).
+`0`. `dio=16` advertises synchronous digital capture (the 16 GPIOE pins in the
+v6 DIO trailer); the `CH` descriptors still describe the 17 analog channels.
+Older firmware omits `dio` and ignores `HELLO`, so the shipped tools fall back
+to a built-in layout table (and accept the same reply shape from future
+firmware).
 
 ## Data plane (port 5001 by default)
 
 One UDP datagram carries exactly one acquisition block, little-endian.
-The current firmware sends **protocol version 5** (40 frames of 17 channels,
-32-byte header with a shared-clock tick).
+The current firmware sends **protocol version 6**: 40 frames of 17 analog
+channels plus a 40-word DIO trailer, with a 32-byte header carrying the
+shared-clock tick.
 
-| Version | Channels | Frames | Payload | Datagram |
+| Version | Analog channels | Frames | Payload | Datagram |
 |---|---:|---:|---:|---:|
-| 5 (current) | 17 | 40 | 1360 B | 1392 B |
+| 6 (current) | 17 + 16 DIO bits/frame | 40 | 1440 B (1360 analog + 80 DIO) | 1472 B |
+| 5 (legacy) | 17 | 40 | 1360 B | 1392 B |
 | 4 (legacy) | 17 | 40 | 1360 B | 1388 B |
 | 3 (legacy) | 11 | 64 | 1408 B | 1436 B |
 | 2 (legacy) | 8 | 64 | 1024 B | 1052 B |
 | 1 (legacy) | 5 | 64 | 640 B | 668 B |
 
-All fit below the Ethernet MTU, so there is no IP fragmentation. The host takes
-the frame count from the header, so a version implies its layout but not its
-block size.
+All fit below the Ethernet MTU, so there is no IP fragmentation. The v6
+datagram is 1472 bytes, the maximum single UDP payload under a 1500-byte IPv4
+MTU. The host takes the frame count from the header, so a version implies its
+layout but not its block size.
 
-### Header (v5: 32 bytes; v1-v4: 28 bytes)
+### Header (v5/v6: 32 bytes; v1-v4: 28 bytes)
 
 | Offset | Size | Type | Field | Value |
 |---:|---:|---|---|---|
 | 0 | 4 | char[4] | magic | `DAQ1` |
-| 4 | 1 | u8 | version | 5 (current), 4/3/2/1 (legacy) |
-| 5 | 1 | u8 | header_len | 32 (v5) or 28 (v1-v4) |
+| 4 | 1 | u8 | version | 6 (current), 5/4/3/2/1 (legacy) |
+| 5 | 1 | u8 | header_len | 32 (v5/v6) or 28 (v1-v4) |
 | 6 | 2 | u16 | flags | bit 0 = stream active, bit 1 = tick valid, bits 2-3 = clock role |
 | 8 | 4 | u32 | sequence | increments per transmitted packet |
 | 12 | 4 | u32 | timestamp_ms | board tick when the block was published |
 | 16 | 4 | u32 | sample_rate_hz | per-channel rate: 10000 default, or the selected `RATE` preset |
-| 20 | 2 | u16 | channels | 17 (v4/v5), 11 (v3), 8 (v2) or 5 (v1) |
-| 22 | 2 | u16 | frames | 40 (v4/v5) or 64 (v1-v3) |
-| 24 | 2 | u16 | payload_bytes | `frames × channels × 2` |
+| 20 | 2 | u16 | channels | analog channel count: 17 (v4/v5/v6), 11 (v3), 8 (v2), 5 (v1) |
+| 22 | 2 | u16 | frames | 40 (v4/v5/v6) or 64 (v1-v3) |
+| 24 | 2 | u16 | payload_bytes | v6: `frames × (channels + 1) × 2`; v1-v5: `frames × channels × 2` |
 | 26 | 2 | u16 | crc16 | CRC-16/CCITT-FALSE over the payload |
-| 28 | 4 | u32 | sync_tick | v5 only: trigger count of the block's last frame |
-| 28/32 | n | u16[] | payload | frame-major interleaved samples |
+| 28 | 4 | u32 | sync_tick | v5/v6: trigger count of the block's last frame |
+| 28/32 | n | u16[] | payload | frame-major analog samples (+ v6 DIO trailer) |
 
 The host reads `version`, `header_len` and `channels` from every header and must
 not assume a fixed channel count or a 28-byte header. Role bits:
-`0` standalone, `1` master, `2` slave. This is a breaking change only for a
-parser that assumes 28 bytes; the shipped host and tools accept both.
+`0` standalone, `1` master, `2` slave. The shipped host and tools accept
+versions 1 to 6; a parser written only for v5 must be updated for the v6 DIO
+trailer.
 
 ### Shared tick semantics
 
@@ -200,11 +207,22 @@ onto the master's axis with `tick + offset` (modulo 2^32, which wraps after abou
 
 ### Payload order
 
-**Version 4 and 5** (17 channels per frame):
+**Version 4, 5 and 6** (17 analog channels per frame):
 
 ```text
 A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, VREFINT, temperature
 ```
+
+**Version 6 digital trailer** (80 bytes after the 1360-byte analog payload):
+
+```text
+DIO word for frame 0, DIO word for frame 1, ..., DIO word for frame 39  (40 × uint16 LE)
+```
+
+Each DIO word has bit N = DIO<N> = PE<N>, sampled at the same trigger instant
+as analog frame 0..39. It reflects the physical pin level, including output
+pins read back from the pad. The CRC covers all 1440 payload bytes (analog +
+DIO trailer).
 
 **Version 3** (11 channels per frame):
 
@@ -227,7 +245,7 @@ A0, A1, A2, VREFINT, temperature
 The payload is frame-major: frame 0 all channels, frame 1 all channels, and so
 on. Each sample is a right-aligned unsigned 12-bit value stored as `uint16`.
 
-### Channel sources (version 3 and 4)
+### Channel sources (version 3 to 6)
 
 | Channel | Pin | Converter |
 |---|---|---|
@@ -264,9 +282,10 @@ no final XOR. It covers the payload only (`payload_bytes` bytes).
 
 - Trigger: 10 kHz default, selectable at run time via `RATE` (10000, 5000, 2000, 1000 Hz)
 - Frames: 40 per block, so the block rate is `rate / 40`
-- Channels: 17 (v4/v5) → 170,000 samples/s aggregate at 10 kHz, 10 kSPS per channel
+- Analog channels: 17 (v4/v5/v6) → 170,000 samples/s aggregate at 10 kHz, 10 kSPS per channel
+- Digital: 16 DIO bits sampled per frame in v6 (one 16-bit word per frame)
 - Datagrams: 250 per second at 10 kHz (125 at 5 kHz, 50 at 2 kHz, 25 at 1 kHz)
-- Payload bandwidth (v5): 1360 × 250 = 340 KB/s at 10 kHz
+- Payload bandwidth (v6): 1440 × 250 = 360 KB/s at 10 kHz
 
 ## Host validation
 
@@ -276,16 +295,17 @@ python tools\udp_receiver.py --seconds 10 --csv capture.csv
 python tools\udp_receiver.py --board 192.168.1.51 --data-port 5002 --seconds 10
 ```
 
-The receiver accepts versions 1 to 5, reads the channel count and header length
-from the header, labels the output by layout, and writes one CSV column per
-channel. It sends `HELLO` first and uses the reported channel names when the
-board answers; `--no-hello` exercises the built-in fallback table.
+The receiver accepts versions 1 to 6, reads the channel count and header length
+from the header, validates the v6 DIO trailer, labels the output by layout, and
+writes one CSV column per analog channel (plus a `DIO` column for v6). It sends
+`HELLO` first and uses the reported channel names when the board answers;
+`--no-hello` exercises the built-in fallback table.
 
-Expected result for version 5:
+Expected result for version 6:
 
 ```text
-device       : HELLO stm32-daq fw=1.0.0 proto=5 ch=17 frames=40 rate=10000 ...
-protocol     : v5, 17 channels (A0..A14, VREF, TEMP)
+device       : HELLO stm32-daq fw=1.0.0 proto=6 ch=17 frames=40 rate=10000 dio=16 ...
+protocol     : v6, 17 channels (A0..A14, VREF, TEMP)
 metadata     : HELLO descriptors
 packets      : ~2500 in 10 s
 frames       : ~100000
@@ -293,6 +313,7 @@ invalid      : 0
 lost (seq)   : 0-1
 max ts gap   : 4 ms
 last tick    : <rising trigger count>
+last DIO     : <four hex digits>
 packet rate  : ~250 pps
 frame rate   : ~10.00 kFrames/s
 sample rate  : ~170 kSPS aggregate (~10.00 kSPS/ch)

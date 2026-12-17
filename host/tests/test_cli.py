@@ -89,7 +89,7 @@ def test_capture_channels(sim: Simulator, tmp_path: Path) -> None:
     folder = next(path for path in tmp_path.iterdir() if path.is_dir())
     with open(folder / "data.csv", encoding="utf-8", newline="") as handle:
         rows = list(csv.reader(handle))
-    assert rows[0] == ["time_s", "sequence", "frame", "tick", "A0", "A2"]
+    assert rows[0] == ["time_s", "sequence", "frame", "tick", "A0", "A2", "DIO"]
     assert len(rows) > 1
 
 

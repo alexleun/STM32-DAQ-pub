@@ -75,6 +75,7 @@ class CsvSink:
         self._events = None
         self._indices: list[int] = []
         self._has_tick = False
+        self._has_dio = False
         self._last_flush = 0.0
         self._lock = threading.Lock()
 
@@ -91,9 +92,11 @@ class CsvSink:
         columns = meta.get("csv", {}).get("columns") or ["time_s", "sequence", "frame"]
         csv_meta = meta.get("csv", {})
         self._has_tick = "tick" in columns
+        self._has_dio = "DIO" in columns
         indices = csv_meta.get("indices")
         if indices is None:
-            rows = len(csv_meta.get("columns", [])) - (4 if self._has_tick else 3)
+            fixed = (4 if self._has_tick else 3) + (1 if self._has_dio else 0)
+            rows = len(csv_meta.get("columns", [])) - fixed
             if rows <= 0:
                 rows = int(meta.get("board", {}).get("channels", 0))
             indices = range(max(0, rows))
@@ -118,15 +121,17 @@ class CsvSink:
         lines = []
         for index, frame in enumerate(block.values):
             values = ",".join(str(frame[channel]) for channel in self._indices)
+            row = f"{time_s + index * step:.4f},{block.sequence},{index}"
             if self._has_tick:
                 tick = "" if first_tick is None else str((first_tick + index) & 0xFFFFFFFF)
-                lines.append(
-                    f"{time_s + index * step:.4f},{block.sequence},{index},{tick},{values}\n"
-                )
-            else:
-                lines.append(
-                    f"{time_s + index * step:.4f},{block.sequence},{index},{values}\n"
-                )
+                row += f",{tick}"
+            row += f",{values}"
+            if self._has_dio:
+                if block.dio is not None and index < len(block.dio):
+                    row += f",{block.dio[index]:04x}"
+                else:
+                    row += ","
+            lines.append(row + "\n")
         self._data.write("".join(lines))
 
         now = time.monotonic()

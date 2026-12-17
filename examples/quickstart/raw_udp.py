@@ -4,9 +4,10 @@
     python examples/quickstart/raw_udp.py --board 192.168.1.50
     python examples/quickstart/raw_udp.py --board 127.0.0.1   # a running simulator
 
-Shows the v5 protocol directly: HELLO on UDP 5000, START <port>, decode the
-32-byte header (or the legacy 28-byte v4 header), verify the CRC and print the
-first frame. See docs/UDP_PROTOCOL.md for the full wire format.
+Shows the v6 protocol directly: HELLO on UDP 5000, START <port>, decode the
+32-byte header (or the legacy 28-byte v4 header), verify the CRC over the
+analog payload + DIO trailer, and print the first frame and digital word. See
+docs/UDP_PROTOCOL.md for the full wire format.
 """
 from __future__ import annotations
 
@@ -77,16 +78,23 @@ def main() -> int:
              channels, frames, payload_bytes, crc) = fields[:11]
             sync_tick = fields[11] if len(fields) > 11 else None
             body = datagram[header_len:header_len + payload_bytes]
-            if len(body) != payload_bytes or crc16_ccitt(body) != crc:
+            analog_bytes = frames * channels * 2
+            expected_payload = analog_bytes + (frames * 2 if version >= 6 else 0)
+            if len(body) != payload_bytes or payload_bytes != expected_payload or crc16_ccitt(body) != crc:
                 continue
+            dio = (
+                struct.unpack_from(f"<{frames}H", body, analog_bytes)
+                if version >= 6
+                else None
+            )
             packet = (version, flags, sequence, timestamp_ms, rate, channels,
-                      frames, sync_tick, body)
+                      frames, sync_tick, body, dio)
 
         if packet is None:
             print("error: no valid packet received", file=sys.stderr)
             return 1
 
-        version, flags, sequence, timestamp_ms, rate, channels, frames, sync_tick, body = packet
+        version, flags, sequence, timestamp_ms, rate, channels, frames, sync_tick, body, dio = packet
         role = ROLES[(flags >> 2) & 3] if (flags >> 2) & 3 < len(ROLES) else "unknown"
         print(f"packet: v{version} seq={sequence} ts={timestamp_ms}ms rate={rate}Hz "
               f"channels={channels} frames={frames}")
@@ -96,6 +104,8 @@ def main() -> int:
         frame = struct.Struct(f"<{channels}H")
         print(f"first : {frame.unpack_from(body, 0)}")
         print(f"last  : {frame.unpack_from(body, (frames - 1) * frame.size)}")
+        if dio is not None:
+            print(f"DIO   : first 0x{dio[0]:04x} last 0x{dio[-1]:04x} ({len(dio)} words)")
         return 0
     except (socket.timeout, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)

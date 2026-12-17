@@ -209,8 +209,11 @@ class Session:
         if getattr(device, "proto", 0) >= 5:
             columns.append("tick")
         columns.extend(selected)
+        has_dio = getattr(device, "proto", 0) >= 6
+        if has_dio:
+            columns.append("DIO")
 
-        return {
+        meta = {
             "board": {
                 "address": self.client.board,
                 "identity": device.identity,
@@ -244,3 +247,11 @@ class Session:
             },
             "counts": {},
         }
+        if has_dio:
+            meta["dio"] = {
+                "bits": 16,
+                "pins": "PE0-PE15",
+                "column": "DIO",
+                "encoding": "hex4",
+            }
+        return meta

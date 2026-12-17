@@ -38,6 +38,7 @@
 #include "acq.h"
 #include "acq_ring.h"
 #include "clock_sync.h"
+#include "dio.h"
 #include "main.h"
 
 #include <string.h>
@@ -79,6 +80,8 @@ static const uint32_t s_rate_presets[] = { 10000u, 5000u, 2000u, 1000u };
 
 _Static_assert(sizeof(((AcqBlock *)0)->samples) == ACQ_BLOCK_SAMPLES * sizeof(uint16_t),
                "AcqBlock payload must match the merged block size");
+_Static_assert(sizeof(((AcqBlock *)0)->dio) == ACQ_DIO_WORDS * sizeof(uint16_t),
+               "AcqBlock DIO payload must match the block frames");
 
 /* Packet slot -> (converter, index within that converter's frame):
    0 = ADC1 half, 1 = ADC3 half. The X-macro keeps the mapping in one place
@@ -114,9 +117,13 @@ static uint16_t s_adc1_buffer[2][ACQ_ADC1_HALF_SAMPLES] __attribute__((aligned(3
 static uint16_t s_adc3_buffer[2][ACQ_ADC3_HALF_SAMPLES] __attribute__((aligned(32)));
 static uint16_t s_adc3_pending[2][ACQ_ADC3_HALF_SAMPLES];
 static uint16_t s_merge[ACQ_BLOCK_SAMPLES];
+static volatile uint16_t s_dio_buffer[2][ACQ_DIO_WORDS];
+static uint16_t s_dio_merge[ACQ_DIO_WORDS];
 
 static volatile bool s_adc1_ready[2];
 static volatile bool s_adc3_ready[2];
+static volatile uint32_t s_dio_index;
+static volatile uint32_t s_dio_slot;
 
 static volatile uint32_t s_dma_errors;
 static volatile bool s_running;
@@ -212,6 +219,15 @@ bool Acq_Start(void)
 {
     s_adc1_ready[0] = s_adc1_ready[1] = false;
     s_adc3_ready[0] = s_adc3_ready[1] = false;
+    s_dio_slot = 0u;
+
+    /* HAL_ADC_Start_DMA() starts one conversion by SWSTART immediately, before
+       the first TIM2 trigger. That conversion is DMA frame 0, so sample DIO
+       for frame 0 here and let the trigger ISR fill indices 1..39 (and 0..39
+       of the following slot). Without this the DMA half completes one trigger
+       before the last DIO word is sampled and the DIO frame axis is shifted. */
+    s_dio_buffer[0][0] = Dio_ReadPins();
+    s_dio_index = 1u;
 
     /* ADC3 first so its DMA is armed before ADC1 completes its first scan. */
     if (HAL_ADC_Start_DMA(&hadc3, (uint32_t *)(void *)s_adc3_buffer,
@@ -367,6 +383,19 @@ void Acq_TriggerFromISR(void)
         return;
     }
 
+    /* Snapshot the DIO pins at the trigger instant. The two slots mirror the
+       ADC1/ADC3 DMA halves: 40 triggers fill slot 0, the next 40 slot 1. */
+    const uint32_t dio_slot = s_dio_slot;
+    uint32_t dio_index = s_dio_index;
+    s_dio_buffer[dio_slot][dio_index] = Dio_ReadPins();
+    dio_index++;
+    if (dio_index >= ACQ_DIO_WORDS)
+    {
+        dio_index = 0u;
+        s_dio_slot = dio_slot ^ 1u;
+    }
+    s_dio_index = dio_index;
+
     /* Count the trigger before arming the converters so a published block's
        sync_tick names the frame it ends with. The master also emits SYNC from
        here, on the same event as its own conversion. */
@@ -406,7 +435,12 @@ static void acq_try_publish(uint32_t half)
     s_adc3_ready[half] = false;
 
     acq_merge_half(half);
-    (void)AcqRing_Push(&s_ring, s_merge, ClockSync_Tick(), HAL_GetTick());
+    for (uint32_t f = 0u; f < ACQ_DIO_WORDS; f++)
+    {
+        s_dio_merge[f] = s_dio_buffer[half][f];
+    }
+    (void)AcqRing_Push(&s_ring, s_merge, s_dio_merge,
+                       ClockSync_Tick(), HAL_GetTick());
 }
 
 static void acq_adc1_half_done(uint32_t half)

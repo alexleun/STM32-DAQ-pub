@@ -38,12 +38,13 @@ system temp directory).
 ### What the demo shows
 
 1. `HELLO` - identity, channel names, rate and the current clock role.
-2. Streaming - each received block (`SampleBlock`) has the 40 frames, its
-   `sync_tick` and the board's `role`.
-3. Recording - `Session` writes `data.csv`, `meta.json` and `events.log`;
-   a marker is added to `events.log`.
-4. Summary - per-channel min/avg/max, first frame counts, the tick range, and
-   the CSV header and `clock` metadata from the capture.
+2. Streaming - each received block (`SampleBlock`) has the 40 analog frames,
+   its `sync_tick`, the board's `role` and, for protocol v6, the 40-frame
+   `dio` tuple.
+3. Recording - `Session` writes `data.csv` (with a `DIO` column for v6),
+   `meta.json` and `events.log`; a marker is added to `events.log`.
+4. Summary - per-channel min/avg/max, first frame counts, the tick range, DIO
+   words if present, and the CSV header and `clock` metadata from the capture.
 
 Example output (abridged, simulator):
 
@@ -51,7 +52,7 @@ Example output (abridged, simulator):
 using built-in simulator 127.0.0.1:52341 (no hardware)
 
 -- HELLO --
-board    : demo-sim fw=sim-1.0 proto=5
+board    : demo-sim fw=sim-1.0 proto=6
 address  : 127.0.0.1  clock=standalone
 stream   : 17 channels x 40 frames at 10000 Hz
 names    : A0, A1, ..., VREF, TEMP
@@ -67,7 +68,8 @@ stream   : OK START 127.0.0.1:52342 -> local udp/52342
 
 `raw_udp.py` talks to the UDP protocol directly, without the `stm32daq`
 package: it sends `HELLO` and `START`, checks the magic and CRC-16, decodes the
-v5 (or legacy v4) header and prints the first frame.
+v6 (or legacy v4/v5) header + DIO trailer and prints the first frame and DIO
+words.
 
 ```bat
 REM against a real board

@@ -65,7 +65,7 @@ static uint32_t dio_hal_pull(DioPull pull)
     }
 }
 
-static uint16_t dio_read_pins(void)
+uint16_t Dio_ReadPins(void)
 {
     return (uint16_t)(DIO_PORT->IDR & DIO_MASK_ALL);
 }
@@ -171,7 +171,7 @@ size_t Dio_Status(char *reply, size_t len)
     return (size_t)snprintf(reply, len,
                             "DIO dir=%04x out=%04x in=%04x pull=%s",
                             (unsigned)s_dir, (unsigned)s_out,
-                            (unsigned)dio_read_pins(),
+                            (unsigned)Dio_ReadPins(),
                             dio_pull_name(s_pull));
 }
 
@@ -223,7 +223,7 @@ size_t Dio_Execute(const char *args, char *reply, size_t len)
             return dio_reply_err(reply, len);
         }
         return (size_t)snprintf(reply, len, "DIO in=%04x",
-                                (unsigned)dio_read_pins());
+                                (unsigned)Dio_ReadPins());
     }
 
     if (strcasecmp(action, "reset") == 0)

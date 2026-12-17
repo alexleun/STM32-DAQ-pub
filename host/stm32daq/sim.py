@@ -86,12 +86,14 @@ class Simulator:
         frames: int = p.FRAMES_V4,
         channels: int = len(p.LAYOUTS[4]),
         board_name: str = "sim",
+        protocol_version: int | None = None,
     ) -> None:
         self.host = host
         self.data_port = data_port
         self.frames = frames
         self.channels = channels
         self.board_name = board_name
+        self.protocol_version = p.PROTOCOL_VERSION if protocol_version is None else int(protocol_version)
         self._state = _State(rate_hz=rate_hz)
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -159,13 +161,14 @@ class Simulator:
     def hello_text(self) -> str:
         with self._lock:
             state = self._state
+            dio_cap = f"dio={p.DIO_BITS} " if self.protocol_version >= 6 else ""
             lines = [
-                f"HELLO {self.board_name} fw=sim-1.0 proto={p.PROTOCOL_VERSION} "
+                f"HELLO {self.board_name} fw=sim-1.0 proto={self.protocol_version} "
                 f"ch={self.channels} frames={self.frames} rate={state.rate_hz} "
-                f"board={self.host} clock={state.role} "
+                f"{dio_cap}board={self.host} clock={state.role} "
                 f"up={int(time.monotonic() - self._started_at)}s"
             ]
-            names = p.LAYOUTS.get(p.PROTOCOL_VERSION, p.LAYOUTS[4])
+            names = p.LAYOUTS.get(self.protocol_version, p.LAYOUTS[4])
             for index in range(self.channels):
                 name = names[index] if index < len(names) else f"CH{index}"
                 unit = "raw" if name == "TEMP" else "V"
@@ -462,6 +465,7 @@ class Simulator:
 
     def _build_block(self, state: _State) -> bytes:
         frames = []
+        dio_frames = []
         for _ in range(self.frames):
             seconds = state.sample_index / state.rate_hz
             frames.append(
@@ -470,6 +474,7 @@ class Simulator:
                     for channel in range(self.channels)
                 )
             )
+            dio_frames.append(self._dio_pins(state))
             state.sample_index += 1
 
         state.tick += self.frames
@@ -481,7 +486,7 @@ class Simulator:
 
         flags = (
             p.FLAG_STREAMING
-            | p.FLAG_TICK_VALID
+            | (p.FLAG_TICK_VALID if self.protocol_version >= 5 else 0)
             | (p.ROLE_NAMES.index(state.role) << p.ROLE_SHIFT)
         )
         packet = p.build_packet(
@@ -489,8 +494,10 @@ class Simulator:
             timestamp_ms=state.board_ms,
             sample_rate_hz=state.rate_hz,
             values=frames,
+            version=self.protocol_version,
             flags=flags,
-            sync_tick=state.tick,
+            sync_tick=state.tick if self.protocol_version >= 5 else None,
+            dio=dio_frames if self.protocol_version >= 6 else None,
         )
         state.sequence += 1
         state.tx_packets += 1

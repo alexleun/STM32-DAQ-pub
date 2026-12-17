@@ -4,10 +4,12 @@
  *
  * Control: UDP port 5000, ASCII START/STOP/STATUS/HELLO/RATE/SYNC/SIG/DIO,
  *          replies to the sender. Data: 32-byte header + one 40-frame x
- *          17-channel block (protocol v5), sent to <sender>:5001.
+ *          17-channel analog block + 40-word DIO trailer (protocol v6, 1472 B),
+ *          sent to <sender>:5001.
  */
 #include "net_udp.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -41,10 +43,13 @@ typedef struct __attribute__((packed))
 } DaqHeader;
 
 _Static_assert(sizeof(DaqHeader) == 32u, "DAQ header must be 32 bytes");
-_Static_assert(sizeof(DaqHeader) + ACQ_BLOCK_SAMPLES * sizeof(uint16_t) <= 1472u,
+_Static_assert(offsetof(AcqBlock, dio) == sizeof(((AcqBlock *)0)->samples),
+               "AcqBlock DIO trailer must follow the analog samples");
+_Static_assert(sizeof(DaqHeader) + sizeof(((AcqBlock *)0)->samples) +
+                   sizeof(((AcqBlock *)0)->dio) <= 1472u,
                "DAQ datagram must fit one Ethernet frame without IP fragmentation");
 
-#define NET_PROTOCOL_VERSION    5u
+#define NET_PROTOCOL_VERSION    6u
 #define NET_FIRMWARE_VERSION    "1.0.0"
 
 /* flags: bit 0 = streaming, bit 1 = sync_tick valid, bits 2-3 = clock role. */
@@ -162,10 +167,10 @@ static uint16_t hello_build(void)
 
     n = snprintf(s_hello, sizeof(s_hello),
                  "HELLO stm32-daq fw=%s proto=%u ch=%u frames=%u rate=%lu "
-                 "board=%s clock=%s up=%lus",
+                 "dio=%u board=%s clock=%s up=%lus",
                  NET_FIRMWARE_VERSION, (unsigned)NET_PROTOCOL_VERSION,
                  (unsigned)ACQ_CHANNELS, (unsigned)ACQ_BLOCK_FRAMES,
-                 (unsigned long)Acq_GetRate(),
+                 (unsigned long)Acq_GetRate(), (unsigned)ACQ_DIO_BITS,
                  ip4addr_ntoa(netif_ip4_addr(&gnetif)),
                  ClockSync_RoleName(ClockSync_Role()),
                  (unsigned long)(HAL_GetTick() / 1000u));
@@ -316,12 +321,12 @@ void Net_SendBlock(const AcqBlock *block)
     header.sample_rate_hz = Acq_GetRate();
     header.channels = ACQ_CHANNELS;
     header.frames = ACQ_BLOCK_FRAMES;
-    header.payload_bytes = (uint16_t)sizeof(block->samples);
+    header.payload_bytes = (uint16_t)(sizeof(block->samples) + sizeof(block->dio));
     header.crc16 = crc16_ccitt((const uint8_t *)block->samples,
-                               (uint32_t)sizeof(block->samples));
+                               (uint32_t)header.payload_bytes);
     header.sync_tick = block->sync_tick;
 
-    const uint16_t total = (uint16_t)(sizeof(header) + sizeof(block->samples));
+    const uint16_t total = (uint16_t)(sizeof(header) + header.payload_bytes);
     struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, total, PBUF_RAM);
     if (p == NULL)
     {
@@ -331,7 +336,7 @@ void Net_SendBlock(const AcqBlock *block)
 
     memcpy(p->payload, &header, sizeof(header));
     memcpy((uint8_t *)p->payload + sizeof(header), block->samples,
-           sizeof(block->samples));
+           header.payload_bytes);
 
     const err_t err = udp_sendto(s_pcb, p, &s_dest, s_dest_port);
     pbuf_free(p);

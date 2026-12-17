@@ -35,7 +35,7 @@ def test_quickstart_demo_with_simulator(tmp_path: Path) -> None:
     result = run_example(DEMO, "--seconds", "0.6", "--out", str(tmp_path))
     assert result.returncode == 0, result.stderr
     assert "using built-in simulator" in result.stdout
-    assert "proto=5" in result.stdout
+    assert "proto=6" in result.stdout
     assert "capture folder:" in result.stdout
     assert "tick" in result.stdout
 
@@ -45,8 +45,10 @@ def test_quickstart_demo_with_simulator(tmp_path: Path) -> None:
     with open(folder / "data.csv", encoding="utf-8", newline="") as handle:
         header = next(csv.reader(handle))
     assert header[:5] == ["time_s", "sequence", "frame", "tick", "A0"]
+    assert header[-1] == "DIO"
     meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
     assert meta["clock"]["role"] == "standalone"
+    assert meta["dio"]["bits"] == 16
     assert "quickstart marker" in (folder / "events.log").read_text(encoding="utf-8")
 
 
@@ -61,6 +63,7 @@ def test_raw_udp_example_with_simulator() -> None:
     finally:
         sim.stop()
     assert result.returncode == 0, result.stderr
-    assert "packet: v5" in result.stdout
+    assert "packet: v6" in result.stdout
     assert "role=standalone" in result.stdout
     assert "tick" in result.stdout
+    assert "DIO   :" in result.stdout

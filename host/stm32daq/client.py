@@ -32,6 +32,7 @@ class SampleBlock:
     payload: bytes
     sync_tick: int | None = None
     role: str = "standalone"
+    dio: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -309,6 +310,11 @@ class DaqClient:
             try:
                 header, payload = p.decode_packet(data)
                 values = p.unpack_frames(payload, header.channels, header.frames)
+                dio = (
+                    p.unpack_dio_frames(payload, header.channels, header.frames)
+                    if header.version >= 6
+                    else None
+                )
             except p.ProtocolError:
                 with self._lock:
                     self._invalid += 1
@@ -324,6 +330,7 @@ class DaqClient:
                 payload=payload,
                 sync_tick=header.sync_tick,
                 role=header.role_name,
+                dio=dio,
             )
 
             with self._lock:

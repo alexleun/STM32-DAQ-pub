@@ -20,9 +20,9 @@ and a reproducible AI-assisted development workflow.
 - **10 kHz trigger** → **10 kSPS per channel**, **170 kSPS aggregate**.
 - Circular DMA on ADC1 and ADC3, paired and merged into **40-frame blocks**, with
   a 32-block SPSC ring and explicit drop accounting.
-- Streams **250 UDP packets/s** (1392 B each) with sequence, timestamp,
-  CRC-16/CCITT payload protection and a shared-clock `sync_tick` (protocol v5;
-  the host still accepts v4).
+- Streams **250 UDP packets/s** (1472 B each) with sequence, timestamp,
+  CRC-16/CCITT payload protection, a shared-clock `sync_tick` and a synchronous
+  DIO trailer (protocol v6; the host still accepts v4/v5).
 - Aligns boards with a **shared 10 kHz clock bus** (CLK on PA0, SYNC on PF14):
   master/slave roles, `SYNC ARM`, per-board tick offsets and a `tick` column in
   captures.
@@ -36,6 +36,9 @@ and a reproducible AI-assisted development workflow.
 - Provides **digital I/O**: one 16-bit port on GPIOE (PE0-PE15 = DIO0-DIO15),
   per-line direction, output latch, pull mode and pin readback via the `DIO`
   commands on UDP and the serial console (3.3 V CMOS).
+- Captures all 16 **DIO input bits synchronously on every 10 kHz trigger** and
+  streams them with the analog samples (protocol v6 trailer); the host records a
+  `DIO` CSV column and shows a live Digital inputs dock.
 - Provides **LED status**, a scrolling serial dashboard, and an interactive CLI.
 - Includes deterministic test hooks for fault, ring overflow, TX backpressure,
   and link-down refusal.
@@ -142,7 +145,7 @@ This sets the wired NIC to `192.168.1.106/24`. The boards use static addresses
 | Debug probe | on-board ST-LINK/V2-1 |
 | Ethernet PHY | LAN8742A, RMII, address 0 |
 | ADC inputs | A0-A14 (see [docs/PINOUT.md](docs/PINOUT.md)) |
-| Digital I/O | GPIOE PE0-PE15 = DIO0-DIO15, 16-bit, 3.3 V CMOS |
+| Digital I/O | GPIOE PE0-PE15 = DIO0-DIO15, 16-bit, 3.3 V CMOS; synchronously sampled in v6 |
 | Internal ADC | VREFINT (IN17), temperature (IN18) |
 | Trigger | TIM2 update, 10 kHz default (selectable 10/5/2/1 kHz) |
 | LEDs | LD1 PB0, LD2 PB7, LD3 PB14 (active high) |
@@ -174,7 +177,7 @@ ADC3 9 ranks ──► DMA2 Stream 1 ─┤
        32-block SPSC ring (128 ms of margin)
                                 │
                                 ▼
-   App loop ──► 32-byte v5 header + 1360-byte payload ──► UDP
+   App loop ──► 32-byte v6 header + 1440-byte payload ──► UDP
         │
         ▼
 LwIP (NO_SYS=1) ──► LAN8742A ──► Ethernet
@@ -204,25 +207,28 @@ SIG <args>  -> PA4 test waveform: on, off, wave, freq, amp, offset, reset
 DIO <args>  -> 16-bit digital I/O: status, dir, out, set, clr, read, pull, reset
 ```
 
-Data (UDP 5001 by default): one 40-frame block per datagram, 32-byte header +
-1360-byte payload, little-endian, CRC-16/CCITT-FALSE (1392 bytes total).
-Protocol v4 uses the same layout without `sync_tick` (28-byte header).
+Data (UDP 5001 by default): one 40-frame block per datagram, little-endian.
+Protocol v6 is a 32-byte header + 1360-byte analog payload + 80-byte DIO
+trailer (40 × `uint16`, one per frame, bit N = DIO<N>/PE<N>), CRC-16/CCITT-FALSE
+over all 1440 payload bytes — **1472 bytes total**, within one Ethernet frame.
+v5 uses 1360 payload bytes (1392 total); v4 uses a 28-byte header without
+`sync_tick` (1388 total).
 
 | Offset | Size | Field |
 |---:|---:|---|
 | 0 | 4 | magic `DAQ1` |
-| 4 | 1 | version (5; v4 legacy) |
-| 5 | 1 | header length (32; 28 for v4) |
+| 4 | 1 | version (6; v5/v4 legacy) |
+| 5 | 1 | header length (32 for v5/v6; 28 for v4) |
 | 6 | 2 | flags (bit 1 tick valid, bits 2-3 clock role) |
 | 8 | 4 | sequence |
 | 12 | 4 | timestamp (ms) |
 | 16 | 4 | sample rate |
-| 20 | 2 | channels (17) |
+| 20 | 2 | channels (17 analog) |
 | 22 | 2 | frames (40) |
-| 24 | 2 | payload bytes (1360) |
-| 26 | 2 | CRC-16 |
-| 28 | 4 | `sync_tick` (v5 only) |
-| 32 | 1360 | interleaved u16 samples |
+| 24 | 2 | payload bytes (1440 for v6; 1360 for v5/v4) |
+| 26 | 2 | CRC-16 over payload |
+| 28 | 4 | `sync_tick` (v5/v6) |
+| 32 | 1440 | frame-major analog u16 samples (1360) + DIO trailer (80) |
 
 Full details: [docs/UDP_PROTOCOL.md](docs/UDP_PROTOCOL.md).
 
@@ -377,7 +383,7 @@ The intended loop is: edit `App/` → `build.cmd` → `flash.cmd` →
 - SYSCLK is 72 MHz (conservative).
 - A board streams to one destination at a time; the host chooses the UDP data
   port with `START <port>` (5001 by default).
-- The host application is a v0.1 beta: a full-rate CSV record, no binary log or
+- The host application is a v0.2 beta: a full-rate CSV record, no binary log or
   database yet.
 - `STATUS` does not report the board's receive-ring drop counter, so a board-side
   drop is visible only as missing time in a capture.
