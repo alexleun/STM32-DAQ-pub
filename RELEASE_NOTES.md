@@ -6,15 +6,29 @@ digital I/O, a PA4 test-signal generator and a Windows host application.
 
 ## Download
 
-The release asset is a portable Windows x64 folder:
+Two release assets are attached:
 
-**`STM32-DAQ-0.1.0-win64.zip`**
-
+**`STM32-DAQ-0.1.0-win64.zip`** — portable Windows x64 host application and CLI.
 Extract it and run `STM32-DAQ.exe` (window) or `daq.exe` (CLI). No Python
-installation is needed for the packaged host tools. The release also includes
-source archives; firmware sources build from the checkout after
-`fetch-deps.cmd` copies the ST HAL/CMSIS/LwIP libraries from your local
-STM32CubeF7 package.
+installation is needed for the packaged host tools.
+
+**`STM32-DAQ-firmware-0.1.0.zip`** — prebuilt firmware for the NUCLEO-F746ZG
+with the default board address **`192.168.1.50`**. It contains
+`STM32_DAQ.bin` (copy to the `NOD_F746ZG` MBED drive), `STM32_DAQ.hex`
+(STM32CubeProgrammer/SWD), `STM32_DAQ.elf`, `SHA256SUMS.txt`, a flash README,
+`LICENSE` and `THIRD_PARTY_NOTICES.md`.
+
+Quick firmware flash without building:
+
+1. **MBED drive:** connect USB, copy `STM32_DAQ.bin` to `NOD_F746ZG`, wait for
+   the board to reset.
+2. Or **SWD:** `STM32_Programmer_CLI -c port=SWD -w STM32_DAQ.hex -v -rst`.
+3. Verify with `ping 192.168.1.50` or `monitor.cmd` (115200 8N1).
+
+The release also includes source archives; firmware sources build from the
+checkout after `fetch-deps.cmd` copies the ST HAL/CMSIS/LwIP libraries from
+your local STM32CubeF7 package. Rebuild the firmware ZIP for a different board
+address with `scripts/package-firmware.ps1 -BoardIp <ip>`.
 
 ## Firmware highlights
 
@@ -69,11 +83,12 @@ STM32CubeF7 package.
 
 ## Quick start
 
-1. Extract `STM32-DAQ-0.1.0-win64.zip`.
-2. Connect the NUCLEO-F746ZG by USB (ST-LINK) and Ethernet; set the wired NIC
-   to `192.168.1.106/24` (no DHCP needed). The board defaults to
-   `192.168.1.50`.
-3. Run `STM32-DAQ.exe` (or `daq.exe`), connect to `192.168.1.50`, then Start.
+1. Flash `STM32_DAQ.bin` to the `NOD_F746ZG` MBED drive (or use the `.hex`
+   with STM32CubeProgrammer). The image uses board address `192.168.1.50`.
+2. Extract `STM32-DAQ-0.1.0-win64.zip`.
+3. Connect the NUCLEO-F746ZG by USB (ST-LINK) and Ethernet; set the wired NIC
+   to `192.168.1.106/24` (no DHCP needed).
+4. Run `STM32-DAQ.exe` (or `daq.exe`), connect to `192.168.1.50`, then Start.
    Without a board, press **Demo**.
 
 Firmware build from source:
@@ -104,8 +119,10 @@ python tools\udp_receiver.py --seconds 10
   run from source on other platforms.
 - The board streams to one host destination at a time (use `START <port>` for
   multiple boards).
-- The public repository does not redistribute ST HAL/CMSIS/LwIP sources; run
-  `fetch-deps.cmd` before building firmware.
+- The prebuilt firmware image targets board IP `192.168.1.50`; build from
+  source or rerun `scripts/package-firmware.ps1 -BoardIp <ip>` for another
+  address. The public repository does not redistribute ST HAL/CMSIS/LwIP
+  sources; run `fetch-deps.cmd` before building firmware.
 - `STATUS` does not include the board receive-ring drop counter; use the
   serial status line or `monitor.cmd` to inspect board-side drops.
 - Digital inputs are read on demand with `DIO READ`; they are not part of the
