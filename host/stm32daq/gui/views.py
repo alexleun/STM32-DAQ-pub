@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import (
@@ -15,7 +16,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .trend import COLORS, PLOT_BG, PLOT_FG, PLOT_GRID, TrendWidget
+from .trend import (
+    COLORS,
+    PLOT_BG,
+    PLOT_FG,
+    PLOT_GRID,
+    TrendWidget,
+    peak_downsample,
+)
 
 STYLES = [
     Qt.SolidLine,
@@ -85,6 +93,7 @@ class OverlayView(QWidget):
         super().__init__(parent)
         self._names: list[str] = []
         self._board_key: tuple | None = None
+        self._data_key: tuple | None = None
         self._curves: dict[str, pg.PlotDataItem] = {}
 
         self.combo = QComboBox()
@@ -184,6 +193,7 @@ class OverlayView(QWidget):
             curve.setClipToView(True)
             self._curves[board] = curve
         self._board_key = self._key(boards)
+        self._data_key = None
 
     @staticmethod
     def _key(boards: list[tuple[str, TrendWidget, list[str]]]) -> tuple:
@@ -194,11 +204,26 @@ class OverlayView(QWidget):
             self.plot.clear()
             self._curves = {}
             self._board_key = self._key(boards)
+            self._data_key = None
             return
         if self._key(boards) != self._board_key:
             self._rebuild(boards)
 
         channel = self.combo.currentText()
+        width = max(640, int(self.plot.width()))
+        versions = tuple(
+            (
+                board,
+                trend.buffer.version if trend.buffer is not None else 0,
+            )
+            for board, trend, _names in boards
+        )
+        state_key = (channel, width, versions)
+        if state_key == self._data_key:
+            return
+        self._data_key = state_key
+
+        target = max(600, min(1400, width))
         latest = 0.0
         for board, trend, names in boards:
             curve = self._curves.get(board)
@@ -212,8 +237,15 @@ class OverlayView(QWidget):
             if times.size == 0:
                 curve.setData([], [])
                 continue
-            curve.setData(times, values[index])
-            latest = max(latest, float(times[-1]))
+            latest_time = float(times[-1])
+            first = int(np.searchsorted(times, latest_time - 5.0, side="left"))
+            if first > 0:
+                first -= 1
+            display_x, display_y = peak_downsample(
+                times[first:], values[index:index + 1, first:], target
+            )
+            curve.setData(display_x[0], display_y[0])
+            latest = max(latest, latest_time)
 
         if latest > 0.0:
             self.plot.setXRange(max(0.0, latest - 5.0), latest + 0.05, padding=0)

@@ -36,6 +36,9 @@ def test_info(sim: Simulator, capsys: pytest.CaptureFixture[str]) -> None:
     assert "channels=17" in out
     assert "A14" in out
     assert "rate=10000" in out
+    assert "stream=" in out
+    assert "tx=" in out
+    assert "port=" in out
 
 
 def test_check(sim: Simulator, capsys: pytest.CaptureFixture[str]) -> None:

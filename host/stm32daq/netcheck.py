@@ -54,6 +54,38 @@ def usable_adapters(adapters: list[Adapter]) -> list[Adapter]:
     return [adapter for adapter in adapters if adapter.is_up and adapter.address]
 
 
+def suggest_host_address(board_ip: str) -> str:
+    """Return an example host address in the board's /24, different from it."""
+    try:
+        board = ip_address(board_ip)
+    except ValueError:
+        return "192.168.1.100"
+    if board.version != 4:
+        return "192.168.1.100"
+    octets = board_ip.split(".")
+    prefix = ".".join(octets[:3])
+    board_last = int(octets[3])
+    for last in (100, 101, 200, 250):
+        if last != board_last:
+            return f"{prefix}.{last}"
+    return f"{prefix}.100"
+
+
+def host_address_in_subnet(board_ip: str, address: str) -> bool:
+    """True if ``address`` is a usable IPv4 host on the board's /24."""
+    try:
+        host = ip_address(address)
+        board = ip_address(board_ip)
+    except ValueError:
+        return False
+    if host.version != 4 or board.version != 4 or host == board:
+        return False
+    try:
+        return board in ip_network(f"{address}/24", strict=False)
+    except ValueError:
+        return False
+
+
 def diagnose(
     *,
     board_ip: str,
@@ -92,7 +124,11 @@ def diagnose(
                 f"No host adapter is on the board's subnet ({board_ip}). "
                 "The wired adapter may be on DHCP with no server."
             ),
-            action="Set a static address on the wired adapter, for example 192.168.1.106/24.",
+            action=(
+                "Set a static address on the wired adapter in the board's /24, "
+                f"for example {suggest_host_address(board_ip)}/24 (any free host "
+                "address in that subnet works)."
+            ),
         )
 
     return Diagnosis(

@@ -38,7 +38,17 @@ def test_adapter_mismatch() -> None:
     )
     assert result.state == "adapter_mismatch"
     assert "169" not in result.message  # talks about the board's subnet, not the APIPA address
-    assert "192.168.1.106" in result.action
+    assert "192.168.1.100" in result.action
+    assert "any free host address" in result.action
+
+
+def test_host_address_suggestions_and_validation() -> None:
+    assert netcheck.suggest_host_address("192.168.1.50") == "192.168.1.100"
+    assert netcheck.suggest_host_address("192.168.1.100") == "192.168.1.101"
+    assert netcheck.host_address_in_subnet("192.168.1.50", "192.168.1.102")
+    assert not netcheck.host_address_in_subnet("192.168.1.50", "192.168.1.50")
+    assert not netcheck.host_address_in_subnet("192.168.1.50", "192.160.1.102")
+    assert not netcheck.host_address_in_subnet("192.168.1.50", "not-an-ip")
 
 
 def test_unreachable() -> None:

@@ -1,7 +1,8 @@
 # DAQ board fleet
 
-Two NUCLEO-F746ZG boards are on the isolated `192.168.1.0/24` LAN. The host is
-`192.168.1.106/24` (wired NIC, static; Wi-Fi stays DHCP).
+Two NUCLEO-F746ZG boards are on the isolated `192.168.1.0/24` LAN. The bench
+host is `192.168.1.106/24` (wired NIC, static; Wi-Fi stays DHCP). Any other free
+host address in `192.168.1.0/24`, such as `192.168.1.102`, also works.
 
 | Label | Board IP | ST-LINK SN | COM | MBED drive | MAC (UID-derived) |
 |---|---|---|---|---|---|

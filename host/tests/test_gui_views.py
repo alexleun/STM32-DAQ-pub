@@ -5,11 +5,12 @@ import time
 
 import pytest
 from PySide6.QtWidgets import QSplitter
+from support import make_block
 
 from stm32daq.gui.config import AppConfig, load
 from stm32daq.gui.main_window import MainWindow
 from stm32daq.gui.trend import TrendWidget
-from stm32daq.gui.views import BoardViewArea
+from stm32daq.gui.views import BoardViewArea, OverlayView
 from stm32daq.sim import Simulator
 
 BOARD_A = "127.0.0.1"
@@ -119,6 +120,44 @@ def test_window_grid_and_overlay(window: MainWindow, simulators, qapp) -> None:
     pump(qapp, 0.5)
     assert overlay.channel() == "A2"
     assert window.config.overlay_channel == "A2"
+
+
+def test_overlay_downsamples_and_skips_unchanged_updates(qapp) -> None:
+    trend = TrendWidget()
+    trend.configure(["A0", "A1"], capacity=5000)
+    for index in range(100):
+        trend.append_block(
+            index * 0.004,
+            make_block(sequence=index, timestamp_ms=index * 4, channels=2),
+        )
+    overlay = OverlayView()
+    overlay.set_names(["A0", "A1"])
+    overlay.resize(900, 500)
+    boards = [("10.0.0.1", trend, ["A0", "A1"])]
+    overlay.update_boards(boards)
+
+    curve = overlay._curves["10.0.0.1"]
+    x, y = curve.getData()
+    assert x is not None and y is not None
+    assert 0 < len(x) < trend.buffer.count
+    _times, values = trend.buffer.ordered()
+    assert y.min() == values[0].min()
+    assert y.max() == values[0].max()
+
+    calls: list[int] = []
+    original = curve.setData
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    curve.setData = counting
+    overlay.update_boards(boards)
+    assert calls == []
+
+    trend.append_block(1.0, make_block(sequence=100, timestamp_ms=400, channels=2))
+    overlay.update_boards(boards)
+    assert len(calls) == 1
 
 
 def test_layout_settings_persist(window: MainWindow, simulators, qapp) -> None:

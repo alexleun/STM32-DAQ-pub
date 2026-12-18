@@ -5,10 +5,14 @@ stay visible instead of being skipped by index.
 """
 from __future__ import annotations
 
+import time
+
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+
+from .perf import TrendMetrics
 
 COLORS = [
     "#4fc3f7", "#ff6b6b", "#69db7c", "#ffa94d", "#b197fc", "#f783ac",
@@ -22,16 +26,96 @@ PLOT_FG = "#c9d1d9"
 PLOT_GRID = "#8b98a5"
 
 
+def peak_downsample(
+    times: np.ndarray,
+    values: np.ndarray,
+    target_points: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return peak-preserving display arrays for ``values`` (channels x n).
+
+    The ring buffer keeps every received sample; this helper only reduces the
+    per-channel points handed to pyqtgraph. Each bucket emits its min and max
+    with the actual sample timestamps, preserving transients.
+    """
+    channels, count = values.shape
+    target = max(2, int(target_points))
+    if count == 0:
+        return (
+            np.empty((channels, 0), dtype=np.float64),
+            np.empty((channels, 0), dtype=np.float32),
+        )
+    if count <= target:
+        x = np.broadcast_to(np.asarray(times, dtype=np.float64), (channels, count)).copy()
+        return x, np.asarray(values, dtype=np.float32).copy()
+
+    buckets = max(1, target // 2)
+    step = max(1, int(np.ceil(count / buckets)))
+    main_buckets = count // step
+    tail = count - main_buckets * step
+    out_columns = 2 * (main_buckets + (1 if tail else 0))
+    if out_columns == 0:
+        x = np.broadcast_to(np.asarray(times, dtype=np.float64), (channels, count)).copy()
+        return x, np.asarray(values, dtype=np.float32).copy()
+
+    x = np.empty((channels, out_columns), dtype=np.float64)
+    y = np.empty((channels, out_columns), dtype=np.float32)
+    times64 = np.asarray(times, dtype=np.float64)
+
+    if main_buckets:
+        used = main_buckets * step
+        blocks = np.asarray(values[:, :used], dtype=np.float32).reshape(
+            channels, main_buckets, step
+        )
+        tblocks = times64[:used].reshape(main_buckets, step)
+        vmin = blocks.min(axis=2)
+        vmax = blocks.max(axis=2)
+        amin = blocks.argmin(axis=2)
+        amax = blocks.argmax(axis=2)
+        bucket_idx = np.arange(main_buckets)[None, :]
+        xmin = tblocks[bucket_idx, amin]
+        xmax = tblocks[bucket_idx, amax]
+        first = amin <= amax
+        columns = 2 * main_buckets
+        x[:, 0:columns:2] = np.where(first, xmin, xmax)
+        x[:, 1:columns:2] = np.where(first, xmax, xmin)
+        y[:, 0:columns:2] = np.where(first, vmin, vmax)
+        y[:, 1:columns:2] = np.where(first, vmax, vmin)
+
+    if tail:
+        used = main_buckets * step
+        tail_values = np.asarray(values[:, used:], dtype=np.float32)
+        tail_times = times64[used:]
+        vmin = tail_values.min(axis=1)
+        vmax = tail_values.max(axis=1)
+        amin = tail_values.argmin(axis=1)
+        amax = tail_values.argmax(axis=1)
+        xmin = tail_times[amin]
+        xmax = tail_times[amax]
+        first = amin <= amax
+        column = 2 * main_buckets
+        x[:, column] = np.where(first, xmin, xmax)
+        x[:, column + 1] = np.where(first, xmax, xmin)
+        y[:, column] = np.where(first, vmin, vmax)
+        y[:, column + 1] = np.where(first, vmax, vmin)
+
+    return x, y
+
+
 class TrendBuffer:
-    """Fixed-capacity ring shared by all channels of one connection."""
+    """Fixed-capacity ring shared by all channels of one connection.
+
+    Storage is mirrored in a doubled backing array so ``ordered()`` returns
+    views over the full history without copying when the ring wraps.
+    """
 
     def __init__(self, channels: int, capacity: int = 50_000) -> None:
         self.capacity = capacity
         self.channels = channels
-        self.times = np.zeros(capacity, dtype=np.float64)
-        self.values = np.zeros((channels, capacity), dtype=np.float32)
+        self.times = np.zeros(capacity * 2, dtype=np.float64)
+        self.values = np.zeros((channels, capacity * 2), dtype=np.float32)
         self.head = 0
         self.count = 0
+        self.version = 0
 
     def append(self, start: float, step: float, values: np.ndarray) -> None:
         frames = values.shape[0]
@@ -42,23 +126,24 @@ class TrendBuffer:
             start = start + (frames - self.capacity) * step
             frames = self.capacity
         indices = (np.arange(frames) + self.head) % self.capacity
-        self.times[indices] = start + np.arange(frames) * step
-        self.values[:, indices] = values.T
+        stamps = start + np.arange(frames) * step
+        self.times[indices] = stamps
+        self.times[indices + self.capacity] = stamps
+        values_t = values.T
+        self.values[:, indices] = values_t
+        self.values[:, indices + self.capacity] = values_t
         self.head = (self.head + frames) % self.capacity
         self.count = min(self.capacity, self.count + frames)
+        self.version += 1
 
     def ordered(self) -> tuple[np.ndarray, np.ndarray]:
         if self.count == 0:
             return np.empty(0), np.empty((self.channels, 0))
         start = (self.head - self.count) % self.capacity
-        if start + self.count <= self.capacity:
-            return self.times[start:start + self.count], self.values[:, start:start + self.count]
-        first = self.capacity - start
-        times = np.concatenate((self.times[start:], self.times[: self.count - first]))
-        values = np.concatenate(
-            (self.values[:, start:], self.values[:, : self.count - first]), axis=1
+        return (
+            self.times[start:start + self.count],
+            self.values[:, start:start + self.count],
         )
-        return times, values
 
     @property
     def latest_time(self) -> float:
@@ -68,9 +153,16 @@ class TrendBuffer:
 
 
 class TrendWidget(QWidget):
-    def __init__(self, parent: QWidget | None = None, *, window_s: float = 5.0) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        window_s: float = 5.0,
+        metrics: TrendMetrics | None = None,
+    ) -> None:
         super().__init__(parent)
         self.window_s = window_s
+        self.metrics = metrics or TrendMetrics()
         self.buffer: TrendBuffer | None = None
         self._curves: list[pg.PlotDataItem] = []
         self._names: list[str] = []
@@ -133,14 +225,16 @@ class TrendWidget(QWidget):
         )
         self.plot.addItem(self._cursor_line, ignoreBounds=True)
         self._names = list(names)
+        self.metrics.configure_channels(self._names)
         self._curves = []
         self._visible = [True] * len(names)
+        self._drawn = [False] * len(names)
+        self._needs_redraw = True
+        self._drawn_version = -1
         self.buffer = TrendBuffer(len(names), capacity=capacity or 50_000)
         self._paused = False
         self._follow = True
         self._cursor_label.setText("cursor: -")
-        self._view_times: np.ndarray | None = None
-        self._view_values: np.ndarray | None = None
 
         for index, name in enumerate(self._names):
             curve = self.plot.plot(
@@ -161,27 +255,81 @@ class TrendWidget(QWidget):
 
     # -- display -----------------------------------------------------------
 
+    def _target_points(self) -> int:
+        width = int(self.plot.width())
+        if width <= 0:
+            width = 640
+        return max(600, min(1400, width))
+
     def redraw(self) -> None:
         if self.buffer is None or self._paused:
             return
-        times, values = self.buffer.ordered()
-        if times.size == 0:
+        if not self._needs_redraw and self.buffer.version == self._drawn_version:
             return
-        self._view_times, self._view_values = times, values
+        redraw_start = time.perf_counter()
+        ordered_start = time.perf_counter()
+        times, values = self.buffer.ordered()
+        self.metrics.ordered.add(time.perf_counter() - ordered_start)
+        if times.size == 0:
+            self._needs_redraw = False
+            self._drawn_version = self.buffer.version
+            return
+        latest = float(times[-1])
+        first = int(np.searchsorted(times, latest - self.window_s, side="left"))
+        if first > 0:
+            first -= 1
+        display_x, display_y = peak_downsample(
+            times[first:], values[:, first:], self._target_points()
+        )
+        set_data_total = 0.0
         for index, curve in enumerate(self._curves):
             if self._visible[index]:
-                curve.setData(times, values[index])
-            else:
+                started = time.perf_counter()
+                curve.setData(display_x[index], display_y[index])
+                elapsed = time.perf_counter() - started
+                self.metrics.record_set_data(index, elapsed)
+                set_data_total += elapsed
+                self._drawn[index] = True
+            elif self._drawn[index]:
+                started = time.perf_counter()
                 curve.setData([], [])
+                elapsed = time.perf_counter() - started
+                self.metrics.record_set_data(index, elapsed)
+                set_data_total += elapsed
+                self._drawn[index] = False
+        self.metrics.set_data_total.add(set_data_total)
+        if not self._follow:
+            view_x, view_y = self.plot.getViewBox().viewRange()
+            visible_start = float(times[first])
+            if view_x[1] < visible_start or view_x[0] > latest:
+                self._follow = True
+            rows = [
+                index
+                for index, visible in enumerate(self._visible)
+                if visible and index < display_y.shape[0]
+            ]
+            if rows:
+                y_low = min(float(display_y[index].min()) for index in rows)
+                y_high = max(float(display_y[index].max()) for index in rows)
+                if view_y[1] < y_low or view_y[0] > y_high:
+                    self.plot.setYRange(0, 4095, padding=0)
         if self._follow:
-            latest = float(times[-1])
             self.plot.setXRange(max(0.0, latest - self.window_s), latest + 0.05, padding=0)
+        self.metrics.redraw.add(time.perf_counter() - redraw_start)
+        self.metrics.redraw_rate.mark(redraw_start)
+        self._needs_redraw = False
+        self._drawn_version = self.buffer.version
 
     def set_visible(self, index: int, visible: bool) -> None:
         if 0 <= index < len(self._visible):
+            if self._visible[index] == visible:
+                return
             self._visible[index] = visible
-            if not visible and index < len(self._curves):
+            if visible:
+                self._needs_redraw = True
+            elif index < len(self._curves) and self._drawn[index]:
                 self._curves[index].setData([], [])
+                self._drawn[index] = False
 
     def set_name(self, index: int, name: str) -> None:
         if not 0 <= index < len(self._names):
@@ -200,6 +348,7 @@ class TrendWidget(QWidget):
         self._paused = paused
         if not paused:
             self._follow = True
+            self._needs_redraw = True
 
     @property
     def paused(self) -> bool:
@@ -223,14 +372,14 @@ class TrendWidget(QWidget):
     def _on_mouse_moved(self, position) -> None:
         if self.buffer is None or self.buffer.count == 0:
             return
-        if self._view_times is None or self._view_values is None or self._view_times.size == 0:
-            return
         view = self.plot.getViewBox()
         if not view.sceneBoundingRect().contains(position):
             return
         point = view.mapSceneToView(position)
         self._cursor_line.setPos(point.x())
-        times, values = self._view_times, self._view_values
+        times, values = self.buffer.ordered()
+        if times.size == 0:
+            return
         index = int(np.searchsorted(times, point.x()))
         index = max(0, min(index, len(times) - 1))
         for channel, visible in enumerate(self._visible):

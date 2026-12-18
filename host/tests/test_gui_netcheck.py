@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import sys
+
+from PySide6.QtWidgets import QTableWidgetItem
+
 from stm32daq import netcheck as core
-from stm32daq.gui.netcheckdialog import NetworkDialog, list_adapters
+from stm32daq.gui.netcheckdialog import NetworkDialog, list_adapters, program_path
 
 
 def test_adapter_enumeration_returns_adapter_objects(qapp) -> None:
@@ -37,3 +41,34 @@ def test_firewall_command_is_shown(qapp) -> None:
     text = dialog.command.toPlainText()
     assert "netsh advfirewall" in text
     assert "localport=5001-5010" in text
+
+
+def test_program_path_uses_real_windows_interpreter() -> None:
+    path = program_path()
+    assert path.lower().endswith("python.exe")
+    if sys.platform == "win32":
+        assert path == getattr(sys, "_base_executable", sys.executable)
+    else:
+        assert path == sys.executable
+
+
+def test_static_ip_command_uses_editable_host_address(qapp) -> None:
+    dialog = NetworkDialog("192.168.1.51")
+    dialog.table.setRowCount(1)
+    for column, text in enumerate(["Ethernet", "192.168.1.102", "192.168.1.0/24", "yes"]):
+        dialog.table.setItem(0, column, QTableWidgetItem(text))
+    dialog.table.selectRow(0)
+
+    assert dialog.host_ip.text() == "192.168.1.100"
+    dialog.host_ip.setText("192.168.1.102")
+    dialog.show_static_ip()
+    assert "static 192.168.1.102 255.255.255.0" in dialog.command.toPlainText()
+
+    dialog.host_ip.setText("192.160.1.102")
+    dialog.show_static_ip()
+    assert "netsh" not in dialog.command.toPlainText()
+    assert "subnet" in dialog.command.toPlainText()
+
+    dialog.host_ip.setText("192.168.1.51")
+    dialog.show_static_ip()
+    assert "netsh" not in dialog.command.toPlainText()

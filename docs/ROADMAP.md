@@ -16,6 +16,11 @@ implementation.
   length validation, host `sync_tick` discontinuity detection, checked console
   numeric input, split UDP counters, startup network fault persistence) and
   V6-01 alignment investigation; Protocol v6 wire format unchanged.
+- **v0.2.2** released: host GUI waveform performance optimization (mirrored ring,
+  peak downsampling, batched block handoff with metrics/benchmark), automatic
+  recovery from blank manual trend views, any-same-LAN host IP support, Windows
+  venv firewall helper fix, expanded `daq info` status and network
+  troubleshooting guide; firmware and Protocol v6 unchanged from v0.2.1.
 
 ## Backlog (in suggested order)
 

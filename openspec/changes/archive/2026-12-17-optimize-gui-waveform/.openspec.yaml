@@ -1,0 +1,3 @@
+schema: spec-driven
+created: 2026-12-17
+goal: Optimize live GUI waveform rendering based on measurements while preserving full-rate buffering and the existing host/firmware boundaries

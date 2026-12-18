@@ -147,14 +147,19 @@ def assemble(dist: Path) -> Path:
         readme.replace("@VERSION@", VERSION), encoding="utf-8", newline="\r\n"
     )
 
-    manual = ROOT / "docs" / "HOST_APP.md"
-    if manual.exists():
-        docs = release / "docs"
-        (docs / "images").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(manual, docs / "HOST_APP.md")
-        image = ROOT / "docs" / "images" / "host-app.png"
-        if image.exists():
-            shutil.copy2(image, docs / "images" / "host-app.png")
+    docs = release / "docs"
+    (docs / "images").mkdir(parents=True, exist_ok=True)
+    for name in (
+        "HOST_APP.md",
+        "GUI_PERFORMANCE.md",
+        "NETWORK_TROUBLESHOOTING.md",
+    ):
+        source = ROOT / "docs" / name
+        if source.exists():
+            shutil.copy2(source, docs / name)
+    image = ROOT / "docs" / "images" / "host-app.png"
+    if image.exists():
+        shutil.copy2(image, docs / "images" / "host-app.png")
 
     archive = ROOT / "dist" / f"{RELEASE_NAME}.zip"
     if archive.exists():

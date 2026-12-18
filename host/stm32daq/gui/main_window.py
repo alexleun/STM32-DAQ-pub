@@ -1,6 +1,8 @@
 """Main window: toolbar, live trend, channel list, numeric panel, console."""
 from __future__ import annotations
 
+import threading
+import time
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -33,6 +35,7 @@ from .dio import DioDialog
 from .digital import DigitalPanel
 from .netcheckdialog import NetworkDialog
 from .numeric import NumericPanel
+from .perf import GuiMetrics
 from .scaling import ChannelScalingDialog
 from .signal import SignalDialog
 from .trend import TrendWidget
@@ -40,7 +43,64 @@ from .views import BoardViewArea
 
 
 class _Bridge(QObject):
-    block = Signal(object)
+    blocks = Signal(object)
+
+
+class _BlockBatcher:
+    """Collect receiver-thread blocks and emit one PySide6 signal per batch.
+
+    The UDP receiver thread still owns socket I/O and time-sensitive sample
+    handling. This small daemon thread only coalesces display updates so the
+    GUI event loop processes a handful of batch callbacks instead of one per
+    block; every block is preserved in the batch list.
+    """
+
+    def __init__(self, emit, interval_ms: int = 10) -> None:
+        self._emit = emit
+        self._interval_s = max(0.001, float(interval_ms) / 1000.0)
+        self._condition = threading.Condition()
+        self._items: deque = deque()
+        self._stopped = False
+        self._thread = threading.Thread(
+            target=self._run, name="daq-gui-block-batch", daemon=True
+        )
+        self._thread.start()
+
+    def submit(self, item) -> None:
+        with self._condition:
+            if self._stopped:
+                return
+            self._items.append(item)
+            self._condition.notify()
+
+    def clear(self) -> None:
+        with self._condition:
+            self._items.clear()
+
+    def stop(self) -> None:
+        with self._condition:
+            self._stopped = True
+            self._items.clear()
+            self._condition.notify_all()
+        self._thread.join(timeout=1.0)
+
+    def _run(self) -> None:
+        while True:
+            with self._condition:
+                while not self._items and not self._stopped:
+                    self._condition.wait()
+                if self._stopped and not self._items:
+                    return
+                deadline = time.monotonic() + self._interval_s
+                while not self._stopped:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0.0:
+                        break
+                    self._condition.wait(remaining)
+                batch = list(self._items)
+                self._items.clear()
+            if batch:
+                self._emit(batch)
 
 
 @dataclass
@@ -111,11 +171,14 @@ class MainWindow(QMainWindow):
         control_port: int = 5000,
         data_port: int | None = None,
         parent: QWidget | None = None,
+        refresh_ms: int = 200,
     ) -> None:
         super().__init__(parent)
         self.config = config or load_config()
         self.control_port = control_port
         self.data_port = data_port if data_port is not None else self.config.data_port
+        self.refresh_ms = max(10, int(refresh_ms))
+        self.metrics = GuiMetrics()
         self.client: DaqClient | None = None
         self.session: Session | None = None
         self.interpreter: Interpreter | None = None
@@ -133,7 +196,8 @@ class MainWindow(QMainWindow):
         self._clock_warned: set[str] = set()
 
         self._bridge = _Bridge()
-        self._bridge.block.connect(self._on_block_gui)
+        self._bridge.blocks.connect(self._on_blocks_gui)
+        self._block_batcher = _BlockBatcher(self._bridge.blocks.emit, interval_ms=10)
 
         self._build_ui()
         if self.config.geometry:
@@ -144,7 +208,7 @@ class MainWindow(QMainWindow):
             self.splitter.setSizes(self.config.splitter_sizes)
 
         self._ui_timer = QTimer(self)
-        self._ui_timer.setInterval(200)
+        self._ui_timer.setInterval(self.refresh_ms)
         self._ui_timer.timeout.connect(self._tick)
         self._ui_timer.start()
 
@@ -402,7 +466,10 @@ class MainWindow(QMainWindow):
             device = client.connect()
         except DaqError as exc:
             client.close()
-            self._notify(f"ERR connect {target}: {exc}")
+            self._notify(
+                f"ERR connect {target}: {exc} "
+                "(check board IP, host subnet and firewall; Scan opens Network check)"
+            )
             return False
 
         session = Session(
@@ -442,7 +509,8 @@ class MainWindow(QMainWindow):
         self.view_area.add_board(target, entry.trend)
 
         def callback(block, name=target):
-            self._bridge.block.emit((name, block))
+            enqueued_at = self.metrics.record_block_received()
+            self._block_batcher.submit((name, block, enqueued_at))
 
         client.subscribe(callback)
 
@@ -609,6 +677,7 @@ class MainWindow(QMainWindow):
     def _disconnect_client(self) -> None:
         for entry in list(self.boards.values()):
             self._close_session(entry)
+        self._block_batcher.clear()
         self.boards.clear()
         self.active_board = None
         self.client = None
@@ -905,20 +974,71 @@ class MainWindow(QMainWindow):
 
     # -- timers ------------------------------------------------------------
 
+    def set_refresh_interval(self, ms: int) -> None:
+        """Change the live redraw/status timer interval (used by benchmarks)."""
+        self.refresh_ms = max(10, int(ms))
+        self._ui_timer.setInterval(self.refresh_ms)
+
+    def reset_performance_metrics(self) -> None:
+        self.metrics.reset()
+        for entry in self.boards.values():
+            if entry.trend is not None:
+                entry.trend.metrics.reset()
+
+    def perf_snapshot(self) -> dict:
+        trends: dict[str, dict] = {}
+        for board, entry in self.boards.items():
+            if entry.trend is None:
+                continue
+            snapshot = entry.trend.metrics.snapshot()
+            if entry.trend.buffer is not None:
+                snapshot["buffer_count"] = entry.trend.buffer.count
+                snapshot["buffer_capacity"] = entry.trend.buffer.capacity
+                snapshot["visible_channels"] = sum(1 for visible in entry.trend._visible if visible)
+                snapshot["curves"] = entry.trend.curve_count
+            trends[board] = snapshot
+        return {
+            "refresh_ms": self.refresh_ms,
+            "window": self.metrics.snapshot(),
+            "trends": trends,
+        }
+
+    def _on_blocks_gui(self, batch) -> None:
+        callback_start = time.perf_counter()
+        processed = 0
+        enqueued: list[float] = []
+        for item in batch:
+            if len(item) == 3:
+                board, block, enqueued_at = item
+            else:
+                board, block = item
+                enqueued_at = None
+            entry = self.boards.get(board)
+            if entry is None or entry.trend is None:
+                continue
+            if entry.t0_board is None:
+                entry.t0_board = block.timestamp_ms
+            start = (block.timestamp_ms - entry.t0_board) / 1000.0
+            entry.trend.append_block(start, block)
+            entry.last_block = block
+            if board == self.active_board:
+                self._last_block = block
+            processed += 1
+            if enqueued_at is not None:
+                enqueued.append(enqueued_at)
+        self.metrics.record_block_gui(
+            processed_count=processed,
+            enqueued_at=enqueued,
+            duration_s=time.perf_counter() - callback_start,
+        )
+
     def _on_block_gui(self, item) -> None:
-        board, block = item
-        entry = self.boards.get(board)
-        if entry is None or entry.trend is None:
-            return
-        if entry.t0_board is None:
-            entry.t0_board = block.timestamp_ms
-        start = (block.timestamp_ms - entry.t0_board) / 1000.0
-        entry.trend.append_block(start, block)
-        entry.last_block = block
-        if board == self.active_board:
-            self._last_block = block
+        self._on_blocks_gui([item])
 
     def _tick(self) -> None:
+        now = time.monotonic()
+        tick_start = time.perf_counter()
+        self.metrics.record_refresh(now)
         self.view_area.redraw(self._overlay_boards())
         if self._last_block is not None:
             frame = self._last_block.values[-1]
@@ -935,6 +1055,7 @@ class MainWindow(QMainWindow):
             self._apply_stats(self.client.snapshot())
         self._update_digital_panel()
         self._update_rec_label()
+        self.metrics.record_tick(time.perf_counter() - tick_start)
 
     def _overlay_boards(self) -> list[tuple[str, TrendWidget, list[str]]]:
         return [
@@ -975,53 +1096,67 @@ class MainWindow(QMainWindow):
         self._labels["rec"].setText(f"REC {elapsed:.1f}s ~{projected:.1f}MB")
 
     def _poll_status(self) -> None:
-        if self.client is None:
-            self._labels["phy"].setText("phy=-")
-            self._labels["skip"].setText("skip=-")
-            self._update_dio_label()
-            return
+        poll_start = time.perf_counter()
+        status_elapsed = 0.0
+        dio_elapsed = 0.0
         try:
-            fields = self.client.status()
-        except DaqError:
-            self._labels["phy"].setText("phy=down")
-            return
-        self._labels["phy"].setText(f"phy={fields.get('link', '?')}")
-        self._labels["skip"].setText(f"skip={fields.get('skip', '?')}")
+            if self.client is None:
+                self._labels["phy"].setText("phy=-")
+                self._labels["skip"].setText("skip=-")
+                self._update_dio_label()
+                return
+            status_start = time.perf_counter()
+            try:
+                fields = self.client.status()
+            except DaqError:
+                self._labels["phy"].setText("phy=down")
+                return
+            finally:
+                status_elapsed = time.perf_counter() - status_start
+            self._labels["phy"].setText(f"phy={fields.get('link', '?')}")
+            self._labels["skip"].setText(f"skip={fields.get('skip', '?')}")
 
-        board = self.active_board
-        entry = self.boards.get(board) if board else None
-        if entry is None:
-            return
-        try:
-            dio_state = self.client.dio_status()
-        except DaqError:
-            entry.dio_text = "dio=-"
-            entry.dio_tip = "DIO status unavailable (firmware may predate the DIO port)"
-        else:
-            entry.dio_text = (
-                f"dio dir={dio_state.direction:04x} out={dio_state.output:04x} "
-                f"in={dio_state.pins:04x} pull={dio_state.pull}"
+            board = self.active_board
+            entry = self.boards.get(board) if board else None
+            if entry is None:
+                return
+            dio_start = time.perf_counter()
+            try:
+                dio_state = self.client.dio_status()
+            except DaqError:
+                entry.dio_text = "dio=-"
+                entry.dio_tip = "DIO status unavailable (firmware may predate the DIO port)"
+            else:
+                entry.dio_text = (
+                    f"dio dir={dio_state.direction:04x} out={dio_state.output:04x} "
+                    f"in={dio_state.pins:04x} pull={dio_state.pull}"
+                )
+                entry.dio_tip = "GPIOE PE0-PE15; click Tools → Digital I/O... to change"
+            finally:
+                dio_elapsed = time.perf_counter() - dio_start
+            self._update_dio_label()
+            entry.clock_role = fields.get("clock", entry.clock_role)
+            try:
+                entry.clock_tick = int(fields.get("tick", entry.clock_tick))
+            except ValueError:
+                pass
+            faulted = fields.get("fault", "none") == "sync-clock"
+            if faulted:
+                if board not in self._clock_warned:
+                    self._clock_warned.add(board)
+                    self._notify(f"FAULT: SYNC CLOCK on {board}")
+                self._labels["clock"].setStyleSheet(
+                    "color: #fff; background: #c0392b; padding: 1px 4px;"
+                )
+            else:
+                self._clock_warned.discard(board)
+                self._labels["clock"].setStyleSheet("")
+            self._mark_tab_fault(board, faulted)
+            self._update_clock_label()
+        finally:
+            self.metrics.record_poll(
+                time.perf_counter() - poll_start, status_elapsed, dio_elapsed
             )
-            entry.dio_tip = "GPIOE PE0-PE15; click Tools → Digital I/O... to change"
-        self._update_dio_label()
-        entry.clock_role = fields.get("clock", entry.clock_role)
-        try:
-            entry.clock_tick = int(fields.get("tick", entry.clock_tick))
-        except ValueError:
-            pass
-        faulted = fields.get("fault", "none") == "sync-clock"
-        if faulted:
-            if board not in self._clock_warned:
-                self._clock_warned.add(board)
-                self._notify(f"FAULT: SYNC CLOCK on {board}")
-            self._labels["clock"].setStyleSheet(
-                "color: #fff; background: #c0392b; padding: 1px 4px;"
-            )
-        else:
-            self._clock_warned.discard(board)
-            self._labels["clock"].setStyleSheet("")
-        self._mark_tab_fault(board, faulted)
-        self._update_clock_label()
 
     def _update_actions(self) -> None:
         connected = self.client is not None
@@ -1279,6 +1414,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         try:
             self._disconnect_client()
+            self._block_batcher.stop()
             if self.simulator is not None:
                 self.simulator.stop()
                 self.simulator = None

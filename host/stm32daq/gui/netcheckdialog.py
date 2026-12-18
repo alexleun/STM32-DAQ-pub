@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QPlainTextEdit,
     QPushButton,
@@ -41,6 +42,13 @@ def list_adapters() -> list[core.Adapter]:
 
 
 def program_path() -> str:
+    # On Windows a venv's python.exe is a redirector that starts the base
+    # interpreter; Windows Firewall matches the real process image, so point the
+    # rule at sys._base_executable when one exists.
+    if sys.platform == "win32" and not getattr(sys, "frozen", False):
+        base = getattr(sys, "_base_executable", "")
+        if base:
+            return base
     return sys.executable
 
 
@@ -63,6 +71,11 @@ class NetworkDialog(QDialog):
         self.resize(760, 560)
         self.board = board
         self.diagnosis: core.Diagnosis | None = None
+        self.host_ip = QLineEdit(core.suggest_host_address(board))
+        self.host_ip.setMaximumWidth(160)
+        self.host_ip.setToolTip(
+            "Any free IPv4 address in the board's /24 subnet, different from the board"
+        )
 
         self.summary = QLabel("Checking...")
         self.summary.setWordWrap(True)
@@ -102,6 +115,11 @@ class NetworkDialog(QDialog):
         layout.addWidget(self.table, 1)
         layout.addWidget(QLabel("Scan results"))
         layout.addWidget(self.results, 1)
+        static_row = QHBoxLayout()
+        static_row.addWidget(QLabel("Host address for static IP"))
+        static_row.addWidget(self.host_ip)
+        static_row.addStretch(1)
+        layout.addLayout(static_row)
         layout.addWidget(QLabel("Command"))
         layout.addWidget(self.command)
         layout.addLayout(buttons)
@@ -181,12 +199,25 @@ class NetworkDialog(QDialog):
                 f"{info.board}  fw={info.firmware}  ch={info.channels}  rate={info.rate_hz}"
             )
 
+    def _static_address(self) -> str | None:
+        address = self.host_ip.text().strip()
+        if not core.host_address_in_subnet(self.board, address):
+            self.command.setPlainText(
+                f"Enter a free IPv4 address in {self.board}'s /24 subnet, "
+                "different from the board (for example "
+                f"{core.suggest_host_address(self.board)})."
+            )
+            return None
+        return address
+
     def show_static_ip(self) -> None:
         adapter = self.selected_adapter()
         if adapter is None:
             self.command.setPlainText("Select a wired adapter first.")
             return
-        address = ".".join(self.board.split(".")[:3]) + ".106"
+        address = self._static_address()
+        if address is None:
+            return
         self.command.setPlainText("\n".join(core.static_ip_commands(adapter.name, address)))
 
     def run_static_ip(self) -> None:
@@ -194,7 +225,9 @@ class NetworkDialog(QDialog):
         if adapter is None:
             self.command.setPlainText("Select a wired adapter first.")
             return
-        address = ".".join(self.board.split(".")[:3]) + ".106"
+        address = self._static_address()
+        if address is None:
+            return
         command = core.static_ip_commands(adapter.name, address)[0]
         self.command.setPlainText(command)
         elevate(command)

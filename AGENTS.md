@@ -166,6 +166,8 @@ host/                     Windows host application (core + CLI + PySide6 window)
   stm32daq/gui/           PySide6 window (optional dependency)
   packaging/              PyInstaller specs, icon, release build script
 docs/                     protocol, host app, pinout, development notes
+  GUI_PERFORMANCE.md      GUI benchmark method, before/after matrix, optimizations
+  NETWORK_TROUBLESHOOTING.md  another PC host IP, firewall and venv Python redirector
 DAQBoard.ioc              CubeMX hardware configuration
 STM32F746ZGTX_FLASH.ld    linker script
 CMakeLists.txt            build definition

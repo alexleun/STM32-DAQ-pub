@@ -132,8 +132,12 @@ once (Wi-Fi is untouched):
 host-ip.cmd
 ```
 
-This sets the wired NIC to `192.168.1.106/24`. The boards use static addresses
-`192.168.1.50`, `.51`, … built with `-BoardIp`.
+This sets the wired NIC to `192.168.1.106/24` (use `host-ip.cmd -Ip
+192.168.1.102` or another free address in `192.168.1.0/24` if `.106` is
+taken). The boards use static addresses `192.168.1.50`, `.51`, ... built with
+`-BoardIp`. Any host address in the same `/24` works; the host application binds
+all interfaces and the board sends samples to the source IP of the GUI's
+`START` command.
 
 ---
 
@@ -337,6 +341,8 @@ openocd.cfg               OpenOCD board config
 - [docs/PROGRAMMING_GUIDE.md](docs/PROGRAMMING_GUIDE.md) - programming guide: host API, raw UDP, shared clock, firmware extension
 - [examples/quickstart](examples/quickstart/README.md) - runnable demo project (simulator or board)
 - [docs/HOST_APP.md](docs/HOST_APP.md) - Windows application, CLI, capture format, on-site network checklist
+- [docs/NETWORK_TROUBLESHOOTING.md](docs/NETWORK_TROUBLESHOOTING.md) - running from another PC, host IP, firewall and venv Python redirector issue
+- [docs/GUI_PERFORMANCE.md](docs/GUI_PERFORMANCE.md) - GUI waveform benchmark method, before/after matrix and optimizations
 - [docs/ADC_CONFIG.md](docs/ADC_CONFIG.md) - ADC/TIM/DMA configuration in CubeMX, clock safety
 - [docs/ADC_ELECTRICAL_CHECK.md](docs/ADC_ELECTRICAL_CHECK.md) - bench check of the analog inputs with jumpers
 - [docs/UDP_PROTOCOL.md](docs/UDP_PROTOCOL.md) - wire format, discovery and control commands

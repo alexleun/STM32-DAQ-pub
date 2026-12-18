@@ -98,10 +98,21 @@ def cmd_info(args: argparse.Namespace) -> int:
         print("channels: " + ", ".join(device.names))
         try:
             fields = client.status()
-            print(
-                f"status : link={fields.get('link')} stream={fields.get('stream')} "
-                f"tx={fields.get('tx')} skip={fields.get('skip')} rate={fields.get('rate')}"
+            keys = (
+                "link",
+                "stream",
+                "tx",
+                "skip",
+                "test_skip",
+                "pbuf_alloc_fail",
+                "udp_send_fail",
+                "link_unavailable",
+                "rate",
+                "port",
+                "fault",
             )
+            status = " ".join(f"{key}={fields.get(key, '-')}" for key in keys)
+            print(f"status : {status}")
         except DaqError:
             pass
         return 0

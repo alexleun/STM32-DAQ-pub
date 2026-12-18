@@ -143,10 +143,15 @@ markers; the View and Tools menus control panels and the temperature offset.
 | Tools → Digital I/O | GPIOE PE0-PE15 direction, output latch, pin levels and pull mode |
 
 The trend draws the last 5 s with per-pixel min/max downsampling, so short
-transients are not lost. The mouse wheel zooms, dragging pans, and the cursor
-line reports the nearest sample of the first visible channel. The Y axis is
-fixed at 0-4095 counts (12-bit full scale) so the display does not rescale on
-every frame; zoom it manually for a closer look.
+transients are not lost. The display buffer keeps the full-resolution samples
+for the ring (50,000 frames by default); only the points handed to the plot are
+reduced. See [GUI_PERFORMANCE.md](GUI_PERFORMANCE.md) for the benchmark method
+and measurements. The mouse wheel zooms, dragging pans, and the cursor
+line reports the nearest sample of the first visible channel. If a manual
+zoom/pan leaves the current view outside the steady stream (no live points
+visible), following automatically re-engages; Pause/Unpause also returns to the
+latest 5 s. The Y axis is fixed at 0-4095 counts (12-bit full scale) so the
+display does not rescale on every frame; zoom it manually for a closer look.
 
 The **View** checkbox hides a channel from the trend and value panel of the
 active board only; the stream, recording and other boards are unaffected. The
@@ -370,17 +375,54 @@ board scan, static-IP command, and the firewall rule for the running executable.
 On-site checklist:
 
 1. Connect the board directly with one Ethernet cable; no DHCP is present.
-2. Set the wired adapter to `192.168.1.106/24` (the dialog can generate and run
-   the `netsh` command with elevation).
+2. Set the wired adapter to a static address in the board's `/24`, for example
+   `192.168.1.106/24` or `192.168.1.102/24` (the dialog can generate and run
+   the `netsh` command with elevation for the address you enter). Any free host
+   address in the board subnet works; it need not be `.106`. The host binds all
+   interfaces and the board streams to the source IP of the GUI's `START`
+   command.
 3. Allow inbound UDP 5001-5010 for the application. If the Windows prompt was
    dismissed, the dialog shows the exact command to run as administrator; the
    range is what lets several boards stream to one host.
 4. Scan; the board appears as `192.168.1.51` (or its configured address).
 5. Connect and Start; the status bar shows `phy=up` and a packet rate.
 
+If `Connect` fails with no reply, check from that PC that `ping <board-ip>`
+works and that the board address field matches the board. Also check Windows
+Firewall/security software and VPN/route settings; `Scan` opens the network
+diagnostic dialog with adapter, subnet and firewall guidance.
+
+If Connect/Start works but no waveform or `pps=0` appears, close the GUI and
+run these on that host:
+
+```bat
+daq info --board 192.168.1.50
+daq monitor --board 192.168.1.50 --seconds 3
+```
+
+- `status` shows the board's own counters and the port it was told to send to.
+- If `stream=off`, the Start command did not reach the board (click **Start** in
+  the GUI or run `daq monitor`, which sends `START` itself).
+- If `stream=on` and `tx` keeps increasing, the board is transmitting. Check
+  that the firewall rule applies to the real Python process image, UDP local
+  ports `5001-5010`, all profiles, and that security software or a VPN is not
+  blocking inbound UDP. The `Scan` network dialog shows the exact rule for the
+  running executable. On Windows a `.venv\Scripts\python.exe` is a redirector;
+  the actual process image is the base interpreter (for example
+  `C:\Python311\python.exe`, also shown by `sys._base_executable`).
+- If `tx` stays zero or `udp_send_fail`/`link_unavailable` increases, check the
+  board link and destination; if the stream was started from the serial console
+  without an address, it uses the compiled default `192.168.1.106:5001` — pass
+  `stream start 192.168.1.102 5001` or use the GUI Start button.
+- `daq monitor` should report about `pps=250` packets/s; `silent` means no valid
+  packets are reaching the host data port.
+
 The dialog separates the three common failures: no reply at all, control
 answered but no data (firewall), and no host adapter on the board's subnet
-(DHCP/APIPA).
+(DHCP/APIPA). See
+[NETWORK_TROUBLESHOOTING.md](NETWORK_TROUBLESHOOTING.md) for the full checklist,
+including the Windows venv Python redirector firewall case where the rule must
+target the base interpreter rather than `.venv\Scripts\python.exe`.
 
 ## Status bar
 
